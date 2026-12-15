@@ -27,7 +27,7 @@ To run the suite against your own implementation, see [DRIVER.md](./DRIVER.md).
   "input": {
     "messageId": "string | null",
     "inReplyTo": "string | null",
-    "references": ["already split, in order"],
+    "references": ["raw References values, each extracted per AECS-1 §5.2, in order"],
     "from": "string | null (email address only)",
     "subject": "string | null",
     "date": "string | null (RFC 5322 or ISO 8601)"
@@ -52,12 +52,14 @@ Each file holds `cases`. A references case has `input` (raw `references`, `inRep
 `input.rawBase64` is the complete message, base64-encoded so the exact octets survive.
 `expected` lists `messageId`, `threadId`, `threadIdSource`, `rawFullEncoding`, `rawFull`
 where given, `metadataFrom` where given (the whole `metadata.from` value, an Address
-object or `null`), and `warningsInclude` (warnings `processing.warnings` MUST contain).
+object or `null`), `metadataSubject` where given (`metadata.subject`), and
+`warningsInclude` (warnings `processing.warnings` MUST contain).
 `charset-fallback` from a body part and `malformed-mime` from the MIME structure are
 Content producer checks (AECS1-C1); `malformed-mime` from a skipped header line is a Core
-producer check. An HTML fixture may also list `textMustContain` (substrings
+producer check. A fixture can also list `textMustContain` (substrings
 `content.text` MUST contain) and `textMustNotContain` (substrings `content.text`,
-`content.clean` and `content.forAI` MUST NOT contain), a Content producer check (AECS1-C2). Where a result depends on a limit the producer
+`content.clean` and `content.forAI` MUST NOT contain), a Content producer check (AECS1-C1,
+and AECS1-C2 for HTML). Where a result depends on a limit the producer
 chooses (MIME depth, part size), a fixture asserts only what AECS-1 requires whatever the
 limit: the object is returned with identifiers from the header section.
 
@@ -101,6 +103,35 @@ limit: the object is returned with identifiers from the header section.
 | [`header-first-line-indented-no-colon.json`](./messages/header-first-line-indented-no-colon.json) | A first line that starts with a tab and has no `:` is skipped with `malformed-mime` |
 | [`html-hidden-css-comments.json`](./messages/html-hidden-css-comments.json) | CSS comments are removed before matching `display:none` and `visibility:hidden`; an unterminated comment runs to the end |
 | [`charset-utf7.json`](./messages/charset-utf7.json) | UTF-7 is treated as no charset |
+| [`header-first-line-from-space-colon.json`](./messages/header-first-line-from-space-colon.json) | `From : a@example.com` on line 1 is a From field: no mbox exception |
+| [`header-mbox-line-no-colon.json`](./messages/header-mbox-line-no-colon.json) | A colon-less mbox `From ` line is skipped with `malformed-mime` |
+| [`header-final-cr.json`](./messages/header-final-cr.json) | A CR that ends the message belongs to the last line ending, so `Date` parses |
+| [`part-header-non-field-line.json`](./messages/part-header-non-field-line.json) | A non-field line in a MIME part header is skipped; the part's markup is never body text |
+| [`subject-decoded-spaces.json`](./messages/subject-decoded-spaces.json) | `metadata.subject` keeps whitespace that encoded words decode to |
+| [`encoded-word-q-escape-not-hex.json`](./messages/encoded-word-q-escape-not-hex.json) | `=+F` and `=` with Arabic-Indic digits are not Q escapes: literal |
+| [`encoded-word-bom.json`](./messages/encoded-word-bom.json) | A byte order mark in an encoded word is removed |
+| [`encoded-word-iso-8859-8-i.json`](./messages/encoded-word-iso-8859-8-i.json) | Every WHATWG label is supported, `iso-8859-8-i` included |
+| [`from-display-name-unknown-charset.json`](./messages/from-display-name-unknown-charset.json) | `charset-fallback` when only a display name falls back |
+| [`from-display-name-split-utf8.json`](./messages/from-display-name-split-utf8.json) | `charset-fallback` from a split UTF-8 sequence in a display name |
+| [`body-utf8-bom.json`](./messages/body-utf8-bom.json) | A UTF-8 byte order mark is removed from the body |
+| [`body-utf16-bom.json`](./messages/body-utf16-bom.json) | A UTF-16LE byte order mark overrides the label |
+| [`charset-utf7-alias.json`](./messages/charset-utf7-alias.json) | `utf_7` is not a WHATWG label: literal text, `charset-fallback` |
+| [`charset-unicode-escape.json`](./messages/charset-unicode-escape.json) | `unicode_escape` is not a WHATWG label: literal text, `charset-fallback` |
+| [`text-csv-not-text-leaf.json`](./messages/text-csv-not-text-leaf.json) | A top-level `text/csv` is an attachment: no `charset-fallback`, `opaque-body` |
+| [`multipart-no-boundary.json`](./messages/multipart-no-boundary.json) | A multipart with no boundary: `malformed-mime` and `opaque-body` |
+| [`html-hidden-named-reference.json`](./messages/html-hidden-named-reference.json) | `display&colon;none`: named references in the style are decoded |
+| [`html-hidden-whitespace-references.json`](./messages/html-hidden-whitespace-references.json) | `&NewLine;`, `&Tab;` and `&excl;important` in the style |
+| [`html-hidden-numeric-references.json`](./messages/html-hidden-numeric-references.json) | Numeric references without `;` in the style |
+| [`html-hidden-raw-text-elements.json`](./messages/html-hidden-raw-text-elements.json) | `textarea`, `xmp` and `noframes` content runs to its own end tag |
+| [`html-hidden-plaintext.json`](./messages/html-hidden-plaintext.json) | `plaintext` content runs to the end |
+| [`html-hidden-table-cell.json`](./messages/html-hidden-table-cell.json) | An end tag does not close across a table cell |
+| [`html-hidden-scope-boundaries.json`](./messages/html-hidden-scope-boundaries.json) | Nor across `table`, `caption`, `object`, `marquee` or `template` |
+| [`html-hidden-body-end-tags.json`](./messages/html-hidden-body-end-tags.json) | `</body>` and `</html>` close nothing |
+| [`html-hidden-important-whitespace.json`](./messages/html-hidden-important-whitespace.json) | `display:none ! important` |
+| [`html-hidden-css-escapes.json`](./messages/html-hidden-css-escapes.json) | CSS escapes are decoded before matching |
+| [`html-hidden-never-rendered.json`](./messages/html-hidden-never-rendered.json) | Content a browser never renders is hidden content |
+| [`html-hidden-implied-end-tags.json`](./messages/html-hidden-implied-end-tags.json) | Visible text after hidden content is kept where the parser ends the element |
+| [`html-hidden-formatting-elements.json`](./messages/html-hidden-formatting-elements.json) | Hidden formatting elements are reopened and adopted as the parser does, a second form is ignored and a cell drops its formatting elements |
 | [`unterminated-boundary.json`](./messages/unterminated-boundary.json) | Missing closing delimiter: object returned, `malformed-mime` |
 | [`deep-multipart.json`](./messages/deep-multipart.json) | Multipart nested 1000 deep |
 | [`oversized-part.json`](./messages/oversized-part.json) | One part with a 262,144-octet line |
@@ -120,9 +151,10 @@ limit: the object is returned with identifiers from the header section.
 
 The expectations are substring checks, not exact output, so implementations can use their
 own heuristics as long as they keep and drop the listed lines. The `invisible-*` fixtures
-use the same format for the invisible-character rule (AECS-1 §4.3.4): `mustContain` is
-each line of the input with the required removals applied, and `mustNotContain` lists
-characters or sequences that MUST be removed.
+use the same format for the invisible-character rule (AECS-1 §4.3.4): `mustContain` lists
+text that remains once the required removals are applied (never holding a character the rule
+only says SHOULD be removed), and `mustNotContain` lists characters or sequences that MUST
+be removed.
 
 | File | Covers |
 |---|---|
@@ -142,6 +174,8 @@ characters or sequences that MUST be removed.
 | [`invisible-variation-selectors.json`](./content/invisible-variation-selectors.json) | Repeated variation selectors collapse to the first, also across a removed control or Tag |
 | [`invisible-controls.json`](./content/invisible-controls.json) | C0 controls except tab and LF, DEL and C1 controls are removed |
 | [`invisible-joiners.json`](./content/invisible-joiners.json) | ZWJ and ZWNJ are kept |
+| [`invisible-bidi-marks.json`](./content/invisible-bidi-marks.json) | U+061C, U+200E and U+200F are optional removals; the text around them is kept |
+| [`invisible-control-in-tag-sequence.json`](./content/invisible-control-in-tag-sequence.json) | Controls are removed before tag sequences are tested |
 
 ### `schema/*.json`
 
@@ -151,11 +185,14 @@ characters or sequences that MUST be removed.
 ## Checking the fixtures themselves
 
 [`verify.py`](./verify.py) is an independent, minimal reading of AECS-1 §4.1.1, §4.2,
-§4.3, §4.3.3 (hidden HTML in a top-level `text/html` body), §4.3.4, §5 and §6 (not an
+§4.3, §4.3.2 (charset labels and decoding), §4.3.3 (hidden HTML), §4.3.4, §5 and §6 (not an
 implementation). It confirms every fixture's expected values agree
-with the specification. For whole messages it finds only the warnings it can determine from
-the header section and the top-level body part; a fixture's `warningsInclude` must list
-each of those that applies and nothing it cannot find. It uses only the Python standard library; the `schema/` checks run when
+with the specification. For whole messages it reads the header section and a body that is
+one text leaf or a `multipart/mixed` of leaves, and finds only the warnings it can determine
+from those; a fixture's `warningsInclude` lists each of those that applies and nothing it
+cannot find. Its HTML reading implements the parts of the WHATWG parsing algorithm that
+decide hiding, and its comments name what it leaves out; a conforming HTML parser gives the
+same result on every fixture. It uses only the Python standard library; the `schema/` checks run when
 `jsonschema` is installed and are skipped otherwise. It fails when it finds no fixtures.
 
 ```bash

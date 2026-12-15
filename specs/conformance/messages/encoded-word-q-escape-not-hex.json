@@ -1,0 +1,18 @@
+{
+  "description": "A Q escape is '=' and two of 0-9, A-F, a-f. '=+F' (a sign) and '=٤١' (Arabic-Indic digits, also not ASCII) are not, so both encoded words stay literal, with the space between them. Rule 4 hashes 'sam@example.com:=?utf-8?q?=+f?= =?utf-8?q?=٤١?=:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6ID0/dXRmLTg/UT89K0Y/PSA9P3V0Zi04P1E/Pdmk2aE/PQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PVVURi04DQoNClNlZSBzdWJqZWN0Lg0K"
+  },
+  "expected": {
+    "messageId": "generated-7d36448599112e616dadf59173bbd622@aecs.local",
+    "threadId": "3b0a47df7cc1bfadff8fecf5ca9aedfe3fd8274c73ea8f093824b441a00eeeaa",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: =?utf-8?Q?=+F?= =?utf-8?Q?=٤١?=\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee subject.\r\n",
+    "metadataSubject": "=?utf-8?Q?=+F?= =?utf-8?Q?=٤١?=",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

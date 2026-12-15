@@ -1,0 +1,26 @@
+{
+  "description": "textarea, xmp and noframes content is text up to its own end tag, so a '</div>' inside it closes nothing and the text after it is still inside the hidden div. noframes content is never rendered either.",
+  "specSection": "AECS-1 §4.3.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGhpZGRlbi1yYXctMUBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9odG1sOyBjaGFyc2V0PVVURi04DQoNCjxodG1sPjxib2R5Pg0KPHA+VklTSUJMRS1CRUZPUkU8L3A+DQo8ZGl2IGhpZGRlbj48dGV4dGFyZWE+PC9kaXY+PC90ZXh0YXJlYT5TRUNSRVQtVEVYVEFSRUE8L2Rpdj4NCjxkaXYgaGlkZGVuPjx4bXA+PC9kaXY+PC94bXA+U0VDUkVULVhNUDwvZGl2Pg0KPGRpdiBoaWRkZW4+PG5vZnJhbWVzPjwvZGl2Pjwvbm9mcmFtZXM+U0VDUkVULU5PRlJBTUVTPC9kaXY+DQo8cD5WSVNJQkxFLUFGVEVSPC9wPg0KPC9ib2R5PjwvaHRtbD4NCg=="
+  },
+  "expected": {
+    "messageId": "hidden-raw-1@example.com",
+    "threadId": "hidden-raw-1@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <hidden-raw-1@example.com>\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<html><body>\r\n<p>VISIBLE-BEFORE</p>\r\n<div hidden><textarea></div></textarea>SECRET-TEXTAREA</div>\r\n<div hidden><xmp></div></xmp>SECRET-XMP</div>\r\n<div hidden><noframes></div></noframes>SECRET-NOFRAMES</div>\r\n<p>VISIBLE-AFTER</p>\r\n</body></html>\r\n",
+    "textMustContain": [
+      "VISIBLE-BEFORE",
+      "VISIBLE-AFTER"
+    ],
+    "textMustNotContain": [
+      "SECRET-TEXTAREA",
+      "SECRET-XMP",
+      "SECRET-NOFRAMES"
+    ],
+    "warningsInclude": [
+      "hidden-content"
+    ]
+  }
+}

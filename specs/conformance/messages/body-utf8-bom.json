@@ -1,0 +1,21 @@
+{
+  "description": "A UTF-8 text/plain body that starts with a byte order mark: the mark is removed, so content.text starts 'Hello Alex' and holds no U+FEFF.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IEhlbGxvDQpEYXRlOiBNb24sIDI5IEp1biAyMDI2IDA5OjE1OjAwICswODAwDQpNZXNzYWdlLUlEOiA8Ym9tLTFAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9VVRGLTgNCg0K77u/SGVsbG8gQWxleCwgdGhlIHJlcG9ydCBpcyBhdHRhY2hlZC4NCg=="
+  },
+  "expected": {
+    "messageId": "bom-1@example.com",
+    "threadId": "bom-1@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Hello\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <bom-1@example.com>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n﻿Hello Alex, the report is attached.\r\n",
+    "textMustContain": [
+      "Hello Alex, the report is attached."
+    ],
+    "textMustNotContain": [
+      "﻿"
+    ],
+    "warningsInclude": []
+  }
+}

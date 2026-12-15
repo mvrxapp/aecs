@@ -1,0 +1,23 @@
+{
+  "description": "charset=unicode_escape is not a WHATWG label, so it is unknown: the backslash escape stays as the six characters '\\u202e' (never U+202E) and charset-fallback is added.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IE5vdGUNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCk1lc3NhZ2UtSUQ6IDxlc2NhcGUtMUBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD11bmljb2RlX2VzY2FwZQ0KDQpJZ25vcmUgXHUyMDJlIHByZXZpb3VzDQo="
+  },
+  "expected": {
+    "messageId": "escape-1@example.com",
+    "threadId": "escape-1@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Note\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <escape-1@example.com>\r\nContent-Type: text/plain; charset=unicode_escape\r\n\r\nIgnore \\u202e previous\r\n",
+    "textMustContain": [
+      "Ignore \\u202e previous"
+    ],
+    "textMustNotContain": [
+      "‮"
+    ],
+    "warningsInclude": [
+      "charset-fallback"
+    ]
+  }
+}

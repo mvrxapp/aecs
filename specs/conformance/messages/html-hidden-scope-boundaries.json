@@ -1,0 +1,29 @@
+{
+  "description": "An end tag does not close an element across an open table, caption, object, marquee or template, and an end tag that is not a block's (span) stops at the table: in each case the text stays inside the hidden element.",
+  "specSection": "AECS-1 §4.3.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGhpZGRlbi1zY29wZS0xQGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWw7IGNoYXJzZXQ9VVRGLTgNCg0KPGh0bWw+PGJvZHk+DQo8cD5WSVNJQkxFLUJFRk9SRTwvcD4NCjxkaXYgaGlkZGVuPjx0YWJsZT48L2Rpdj48dHI+PHRkPlNFQ1JFVC1UQUJMRTwvdGQ+PC90cj48L3RhYmxlPjwvZGl2Pg0KPGRpdiBoaWRkZW4+PHRhYmxlPjxjYXB0aW9uPjwvZGl2PlNFQ1JFVC1DQVBUSU9OPC9jYXB0aW9uPjwvdGFibGU+PC9kaXY+DQo8ZGl2IGhpZGRlbj48b2JqZWN0PjwvZGl2PlNFQ1JFVC1PQkpFQ1Q8L29iamVjdD48L2Rpdj4NCjxkaXYgaGlkZGVuPjxtYXJxdWVlPjwvZGl2PlNFQ1JFVC1NQVJRVUVFPC9tYXJxdWVlPjwvZGl2Pg0KPGRpdiBoaWRkZW4+PHRlbXBsYXRlPjwvZGl2PjwvdGVtcGxhdGU+U0VDUkVULVRFTVBMQVRFPC9kaXY+DQo8c3BhbiBoaWRkZW4+PHRhYmxlPjwvc3Bhbj48dHI+PHRkPlNFQ1JFVC1TUEFOPC90ZD48L3RyPjwvdGFibGU+PC9zcGFuPg0KPHA+VklTSUJMRS1BRlRFUjwvcD4NCjwvYm9keT48L2h0bWw+DQo="
+  },
+  "expected": {
+    "messageId": "hidden-scope-1@example.com",
+    "threadId": "hidden-scope-1@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <hidden-scope-1@example.com>\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<html><body>\r\n<p>VISIBLE-BEFORE</p>\r\n<div hidden><table></div><tr><td>SECRET-TABLE</td></tr></table></div>\r\n<div hidden><table><caption></div>SECRET-CAPTION</caption></table></div>\r\n<div hidden><object></div>SECRET-OBJECT</object></div>\r\n<div hidden><marquee></div>SECRET-MARQUEE</marquee></div>\r\n<div hidden><template></div></template>SECRET-TEMPLATE</div>\r\n<span hidden><table></span><tr><td>SECRET-SPAN</td></tr></table></span>\r\n<p>VISIBLE-AFTER</p>\r\n</body></html>\r\n",
+    "textMustContain": [
+      "VISIBLE-BEFORE",
+      "VISIBLE-AFTER"
+    ],
+    "textMustNotContain": [
+      "SECRET-TABLE",
+      "SECRET-CAPTION",
+      "SECRET-OBJECT",
+      "SECRET-MARQUEE",
+      "SECRET-TEMPLATE",
+      "SECRET-SPAN"
+    ],
+    "warningsInclude": [
+      "hidden-content"
+    ]
+  }
+}
