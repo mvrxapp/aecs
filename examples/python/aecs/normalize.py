@@ -23,7 +23,7 @@ from .addresses import address_list
 from .content import DEFAULT_FOR_AI_LIMIT, clean_text, derive_for_ai, is_forward
 from .dates import format_instant, now_instant, parse_date
 from .headers import (WHITE_SPACE, HeaderLimitError, decode_words, first_fields, fix_surrogates,
-                      header_fields, unfold)
+                      header_fields, scan_header_section, unfold)
 from .htmltext import html_to_text
 from .threads import extract_ids, synthetic_message_id, thread_id, valid_message_id
 
@@ -121,7 +121,8 @@ def _minimal(octets: bytes, warnings: _Warnings, processed_at: Optional[str]) ->
     except Exception:  # noqa: BLE001
         pass
     references = extract_ids(first.get("references"))
-    tid, source = thread_id(own, first.get("in-reply-to"), references,
+    # The raw header value, not ``own``: thread_id strips the brackets itself, exactly once.
+    tid, source = thread_id(first.get("message-id"), first.get("in-reply-to"), references,
                             from_address["email"] if from_address else None, subject, date)
     raw_full, encoding = _raw_full(octets)
     return {
@@ -260,9 +261,13 @@ def _param(part: Message, name: str) -> str:
 
 
 def unflow(text: str, delsp: bool = False) -> str:
-    """Undo RFC 3676 ``format=flowed``: join soft line breaks, keep quote depth."""
+    """Undo RFC 3676 ``format=flowed``: join soft line breaks, keep quote depth.
+
+    A paragraph's pieces are collected in a list and joined once, so the work is linear.
+    """
     out: List[str] = []
-    pending: Optional[Tuple[int, str]] = None
+    pending_depth: Optional[int] = None
+    pending: List[str] = []
     for line in text.split("\n"):
         depth = len(line) - len(line.lstrip(">"))
         body = line[depth:]
@@ -271,17 +276,17 @@ def unflow(text: str, delsp: bool = False) -> str:
         soft = body.endswith(" ") and body != "-- "
         if soft and delsp:
             body = body[:-1]
-        if pending is not None and pending[0] == depth:
-            body = pending[1] + body
-        elif pending is not None:
-            out.append(_quote(pending[0], pending[1]))
-        pending = None
-        if soft:
-            pending = (depth, body)
-        else:
-            out.append(_quote(depth, body))
-    if pending is not None:
-        out.append(_quote(pending[0], pending[1]))
+        if pending_depth is not None and pending_depth != depth:
+            out.append(_quote(pending_depth, "".join(pending)))
+            pending = []
+        pending.append(body)
+        pending_depth = depth
+        if not soft:
+            out.append(_quote(depth, "".join(pending)))
+            pending = []
+            pending_depth = None
+    if pending_depth is not None:
+        out.append(_quote(pending_depth, "".join(pending)))
     return "\n".join(out)
 
 
@@ -428,6 +433,28 @@ def _mismatch(plain: str, html_text: str) -> bool:
     return difflib.SequenceMatcher(None, a, b, autojunk=False).quick_ratio() < 0.6
 
 
+_FIELD_NAME = re.compile(rb"[\x21-\x39\x3b-\x7e]+")
+
+
+def _parser_header(octets: bytes) -> bytes:
+    """The message's header section rebuilt for the email package, one unfolded field a line.
+
+    §4.2 skips a line that is neither a field nor a continuation, ends a line only at LF,
+    and trims the field name; the email package would end the header section at such a
+    line, at a bare CR or at a name with a space before its colon, and read the header
+    lines that follow as body. A field whose trimmed name the email package cannot read
+    has no MIME meaning and is left out. The result is no longer than the section.
+    """
+    fields, _, _ = scan_header_section(octets)
+    lines = []
+    for name, value in fields:
+        raw_name = name.encode("latin-1")
+        if _FIELD_NAME.fullmatch(raw_name):
+            lines.append(raw_name + b":" + value.replace(b"\r", b" ") + b"\n")
+    lines.append(b"\n")
+    return b"".join(lines)
+
+
 # --- assembly --------------------------------------------------------------------------
 
 def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limit: int,
@@ -443,12 +470,12 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
         if name in SINGLE_INSTANCE and name in seen:
             warnings.add("duplicate-header")
         seen.add(name)
-    # The email package ends a header line at a bare CR too; §4.2 does not, so hide bare CRs
-    # in the header section from it. Only the MIME walk uses its view of the headers.
-    source = re.sub(rb"\r(?!\n)", b" ", octets[:body_start]) + octets[body_start:]
+    # The MIME walk reads the header section as §4.2 does, not as the email package would.
+    header = _parser_header(octets)
+    source = header + octets[body_start:]
     # MIME part count, nesting and part header sections are bounded before the email
     # package parses anything; content past a limit is dropped (body-truncated).
-    limit = None if max_body_bytes is None else body_start + max(0, int(max_body_bytes))
+    limit = None if max_body_bytes is None else len(header) + max(0, int(max_body_bytes))
     shape = mimescan.scan(source, limit)
     if shape.truncated:
         warnings.add("body-truncated")
@@ -472,7 +499,8 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
     raw_in_reply_to = first.get("in-reply-to")
     references = extract_ids(first.get("references"))
     in_reply_to_ids = extract_ids(raw_in_reply_to)
-    tid, source_rule = thread_id(own_id, raw_in_reply_to, references,
+    # The raw header value, not ``own_id``: thread_id strips the brackets itself, exactly once.
+    tid, source_rule = thread_id(first.get("message-id"), raw_in_reply_to, references,
                                  from_list[0]["email"] if from_list else None, subject, date)
 
     _collect_defects(message, warnings, shape.closed)

@@ -29,18 +29,62 @@ IMPLICIT_CLOSE = {
 
 _SPACE = re.compile(r"[ \t\n\r\f\v]+")
 _ABRUPT_COMMENT = re.compile(r"<!---?>")
-_HIDDEN_STYLE = re.compile(
-    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|"
-    r"font-size\s*:\s*0(?:\.0+)?(?:[a-z%]+)?|opacity\s*:\s*0(?:\.0+)?%?)\s*(?:!\s*important\s*)?(?=;|$)",
-    re.I,
-)
+# Blockquote depth past which lines get no further "> " prefix, so the output of deeply
+# nested quotes stays proportional to the input.
+MAX_QUOTE_DEPTH = 32
+# Inside these, the self-closing flag is honoured (foreign content); elsewhere HTML ignores it.
+FOREIGN = {"svg", "math"}
+
+_ASCII_WS = " \t\n\f\r"
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+_IMPORTANT = re.compile(r"![ \t\n\f\r]*important$", re.I)
+_ZERO = re.compile(r"0(?:\.0+)?(?:[a-z]+|%)?")
+_ZERO_OPACITY = re.compile(r"0(?:\.0+)?%?")
+
+
+def _strip_css_comments(style: str) -> str:
+    """Remove CSS comments: ``/*`` to the next ``*/``, or to the end when unterminated."""
+    out: List[str] = []
+    pos = 0
+    while True:
+        start = style.find("/*", pos)
+        if start < 0:
+            out.append(style[pos:])
+            return "".join(out)
+        out.append(style[pos:start])
+        end = style.find("*/", start + 2)
+        if end < 0:
+            return "".join(out)
+        pos = end + 2
+
+
+def _hides(style: str) -> bool:
+    """True when an inline style hides its element (§4.3.3): comments removed, declarations
+    split on ``;`` and at their first ``:``, ASCII whitespace and ``!important`` trimmed,
+    names and values compared ASCII case-insensitively."""
+    for declaration in _strip_css_comments(style).split(";"):
+        name, colon, value = declaration.partition(":")
+        if not colon:
+            continue
+        name = name.strip(_ASCII_WS).translate(_ASCII_LOWER)
+        value = value.strip(_ASCII_WS).translate(_ASCII_LOWER)
+        value = _IMPORTANT.sub("", value).strip(_ASCII_WS)
+        if name == "display" and value == "none":
+            return True
+        if name == "visibility" and value == "hidden":
+            return True
+        if name == "font-size" and _ZERO.fullmatch(value):
+            return True
+        if name == "opacity" and _ZERO_OPACITY.fullmatch(value):
+            return True
+    return False
 
 
 def _is_hidden(attrs: List[Tuple[str, Optional[str]]]) -> bool:
     for name, value in attrs:
         if name == "hidden":
             return True
-        if name == "style" and value and _HIDDEN_STYLE.search(value):
+        if name == "style" and value and _hides(value):
             return True
     return False
 
@@ -63,11 +107,14 @@ class _Renderer(HTMLParser):
         joined = "".join(parts)
         return joined.rstrip() if self.pre else joined.strip()
 
+    def _prefix(self) -> str:
+        return "> " * min(self.depth, MAX_QUOTE_DEPTH)
+
     def _flush(self, blank_after: bool = False) -> None:
         line = self._line(self.current)
         self.current = []
         if line:
-            self.lines.append("> " * self.depth + line if self.depth else line)
+            self.lines.append(self._prefix() + line)
         if blank_after and not self.depth and self.lines and self.lines[-1] != "":
             self.lines.append("")
 
@@ -172,7 +219,7 @@ class _Renderer(HTMLParser):
         line = self._line(self.current[:-1])
         self.current = []
         if line:
-            self.lines.append("> " * self.depth + line if self.depth else line)
+            self.lines.append(self._prefix() + line)
         elif not self.depth:
             self.lines.append("")
 
@@ -186,7 +233,9 @@ class _Renderer(HTMLParser):
                 self.set_cdata_mode(tag)
             elif tag in getattr(self, "RCDATA_CONTENT_ELEMENTS", ()):
                 self.set_cdata_mode(tag, escapable=True)
-        elif tag not in VOID:
+        elif tag not in VOID and (tag in FOREIGN or any(self.open.get(name) for name in FOREIGN)):
+            # HTML ignores the self-closing flag on other elements: <p style="display:none"/>
+            # opens a hidden paragraph that holds what follows, as in a browser.
             self.handle_endtag(tag)
 
     def handle_endtag(self, tag):
@@ -240,7 +289,8 @@ def html_to_text(html: str) -> Tuple[str, bool]:
         renderer.feed(_ABRUPT_COMMENT.sub("<!---->", html))
         return renderer.finish()
     except Exception:  # noqa: BLE001 - a best-effort rendering beats none
-        stripped = re.sub(r"(?is)<(head|style|script|template|title)\b.*?</\1\s*>", " ", html)
-        stripped = re.sub(r"(?s)<!--.*?-->", " ", stripped)
-        stripped = re.sub(r"<[^>]*>", " ", stripped)
+        # Each pattern consumes to the end when its close is missing, so every pass is linear.
+        stripped = re.sub(r"(?is)<(head|style|script|template|title)\b.*?(?:</\1\s*>|\Z)", " ", html)
+        stripped = re.sub(r"(?s)<!--.*?(?:-->|\Z)", " ", stripped)
+        stripped = re.sub(r"<[^>]*>?", " ", stripped)
         return _tidy([_SPACE.sub(" ", line).strip() for line in stripped.split("\n")]), False
