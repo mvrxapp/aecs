@@ -1,0 +1,18 @@
+{
+  "description": "Only one enclosing pair of angle brackets is removed: '<<a@example.com>>' is the valid Message-ID '<a@example.com>', used for both messageId and threadId.",
+  "specSection": "AECS-1 §4.2, §5.1",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFRlYW0gdXBkYXRlDQpEYXRlOiBNb24sIDI5IEp1biAyMDI2IDA5OjE1OjAwICswODAwDQpNZXNzYWdlLUlEOiA8PGFAZXhhbXBsZS5jb20+Pg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PVVURi04DQoNClNlZSB0aGUgcmVwb3J0Lg0K"
+  },
+  "expected": {
+    "messageId": "<a@example.com>",
+    "threadId": "<a@example.com>",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Team update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <<a@example.com>>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee the report.\r\n",
+    "metadataFrom": {
+      "name": "Sam",
+      "email": "sam@example.com"
+    }
+  }
+}

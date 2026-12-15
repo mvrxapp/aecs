@@ -1,0 +1,21 @@
+{
+  "description": "'=ZZ' is not a Q escape, so the encoded words in the display name and the subject are not valid and stay literal. Rule 4 hashes 'sam@example.com:=?utf-8?q?status=zz?= report:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogPT91dGYtOD9RP1NhbT1aWj89IDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6ID0/dXRmLTg/UT9TdGF0dXM9Wlo/PSByZXBvcnQNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpTZWUgdGhlIHJlcG9ydC4NCg=="
+  },
+  "expected": {
+    "messageId": "generated-0d4963f3fd4cf1d038094353d59c2d15@aecs.local",
+    "threadId": "54797079f9e5ad3ec845ef2cef4c204fe7f0dfe1dd468db01aea753d6b0a76d0",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: =?utf-8?Q?Sam=ZZ?= <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: =?utf-8?Q?Status=ZZ?= report\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee the report.\r\n",
+    "metadataFrom": {
+      "name": "=?utf-8?Q?Sam=ZZ?=",
+      "email": "sam@example.com"
+    },
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

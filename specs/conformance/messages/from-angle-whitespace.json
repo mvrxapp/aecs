@@ -1,0 +1,21 @@
+{
+  "description": "White_Space inside the angle brackets is trimmed: 'A < a@example.com >' is the mailbox a@example.com named A.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogQSA8IGFAZXhhbXBsZS5jb20gPg0KVG86IEFsZXggPGFsZXhAZXhhbXBsZS5vcmc+DQpTdWJqZWN0OiBUZWFtIHVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PVVURi04DQoNClNlZSB0aGUgcmVwb3J0Lg0K"
+  },
+  "expected": {
+    "messageId": "generated-8d40213e245999bfa7f2ca5742c7629e@aecs.local",
+    "threadId": "48a3addd3c1a7243444f6421fce2b8bb22cc6b0acecf55890d200f33374e5de0",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: A < a@example.com >\r\nTo: Alex <alex@example.org>\r\nSubject: Team update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee the report.\r\n",
+    "metadataFrom": {
+      "name": "A",
+      "email": "a@example.com"
+    },
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

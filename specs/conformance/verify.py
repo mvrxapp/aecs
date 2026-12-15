@@ -4,7 +4,8 @@ Checker for the AECS-1 conformance fixtures in specs/conformance/.
 
 This is not an implementation of AECS-1. It is an independent, minimal reading of
 AECS-1 §4.1.1 (synthetic Message-IDs), §4.2 (header parsing), §4.3 (rawFull), §5
-(threading) and §6 (timestamps), used only to confirm that the fixtures' "expected" values
+(threading), §6 (timestamps) and, for a top-level text/html body, the hidden-content rule
+in §4.3.3, used only to confirm that the fixtures' "expected" values
 agree with the specification. It also checks the content fixtures
 (specs/conformance/content/*.json) against the line rules in AECS-1 §4.3.1 and the
 invisible-character rule in §4.3.4: every line a
@@ -24,6 +25,7 @@ import binascii
 import datetime
 import glob
 import hashlib
+import html.parser
 import json
 import os
 import re
@@ -277,9 +279,12 @@ def decode_text(octets: bytes, label: Optional[str]):
 
 
 def split_message(octets: bytes):
-    """Header fields [name, unfolded value octets] and the body. A line ends at CRLF or bare
-    LF; a bare CR is part of the value (§4.2)."""
-    fields, pos = [], 0
+    """Header fields [name, unfolded value octets], the body, and whether a header line was
+    skipped. A line ends at CRLF or bare LF; a bare CR is part of the value. A line that
+    starts with a space or tab continues the last field; before the first field it is read
+    like any other line. A line that is neither a continuation nor contains ":" is skipped
+    and the header continues (§4.2)."""
+    fields, pos, skipped = [], 0, False
     while pos < len(octets):
         end = octets.find(b"\n", pos)
         line = octets[pos:end] if end >= 0 else octets[pos:]
@@ -287,16 +292,24 @@ def split_message(octets: bytes):
             line = line[:-1]
         pos = end + 1 if end >= 0 else len(octets)
         if line == b"":
-            return fields, octets[pos:]
+            return fields, octets[pos:], skipped
         if line[:1] in (b" ", b"\t") and fields:
             fields[-1][1] += line
         elif b":" in line:
             name, value = line.split(b":", 1)
             fields.append([name.strip(b" \t").decode("latin-1").lower(), value])
-    return fields, b""
+        else:
+            skipped = True
+    return fields, b"", skipped
 
 
-ENCODED_WORD = re.compile(r"=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=")
+# charset and payload exclude "?", White_Space and U+001C to U+001F (§4.2). This is the set
+# Python's \s matches, spelled out so that ports do not depend on their own \s.
+EW_CHAR = f"[^?{WS_CLASS}\x1c-\x1f]"
+ENCODED_WORD = re.compile(f"=\\?({EW_CHAR}+)\\?([BbQq])\\?({EW_CHAR}*)\\?=")
+# A B payload: complete groups of four, padding only at the end of the last group (§4.2).
+BASE64_PAYLOAD = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
+HEX_PAIR = re.compile(r"[0-9A-Fa-f]{2}")
 
 
 def decode_encoded_word(match):
@@ -305,6 +318,8 @@ def decode_encoded_word(match):
     charset = charset.split("*", 1)[0]
     try:
         if encoding in "Bb":
+            if not BASE64_PAYLOAD.fullmatch(payload):
+                return None
             octets = base64.b64decode(payload, validate=True)
         else:
             buffer = bytearray()
@@ -313,7 +328,7 @@ def decode_encoded_word(match):
                 ch = payload[i]
                 if ch == "=":
                     pair = payload[i + 1:i + 3]
-                    if len(pair) != 2:
+                    if not HEX_PAIR.fullmatch(pair):
                         return None
                     buffer.append(int(pair, 16))
                     i += 3
@@ -400,7 +415,7 @@ def address_entries(value: str) -> list:
 
 
 def entry_address(entry: list):
-    """(addr-spec, display name or None) of one entry (§4.2)."""
+    """(addr-spec, display name or None, charset fallback used) of one entry (§4.2)."""
     for i, (ch, context) in enumerate(entry):
         if ch == "<" and context == "angle":
             inner = []
@@ -412,9 +427,9 @@ def entry_address(entry: list):
             if not closed:
                 break
             phrase = "".join(c for c, k in entry[:i] if k != "comment")
-            name = strip_ws(decode_unstructured(strip_ws(phrase.replace('"', "")))[0])
-            return strip_ws("".join(inner)), name or None
-    return strip_ws("".join(c for c, k in entry if k != "comment")), None
+            name, fallback = decode_unstructured(strip_ws(phrase.replace('"', "")))
+            return strip_ws("".join(inner)), strip_ws(name) or None, fallback
+    return strip_ws("".join(c for c, k in entry if k != "comment")), None, False
 
 
 def is_mailbox(addr: str) -> bool:
@@ -423,17 +438,17 @@ def is_mailbox(addr: str) -> bool:
     return any(0 < i < len(addr) - 1 for i, ch in enumerate(addr) if ch == "@")
 
 
-def metadata_from(value: Optional[str]) -> Optional[dict]:
-    """metadata.from: the first entry of the first From field that is a mailbox (§4.2).
-    Structure is read before any decoding, so text inside quoted strings and encoded words
-    never supplies a delimiter."""
+def metadata_from(value: Optional[str]):
+    """(metadata.from, charset fallback used): the first entry of the first From field that
+    is a mailbox (§4.2). Structure is read before any decoding, so text inside quoted
+    strings and encoded words never supplies a delimiter."""
     if value is None:
-        return None
+        return None, False
     for entry in address_entries(value):
-        addr, name = entry_address(entry)
+        addr, name, fallback = entry_address(entry)
         if is_mailbox(addr):
-            return {"name": name, "email": addr}
-    return None
+            return {"name": name, "email": addr}, fallback
+    return None, False
 
 
 def content_type(value: Optional[str]):
@@ -448,10 +463,86 @@ def content_type(value: Optional[str]):
     return strip_ws(parts[0]).lower(), params
 
 
+# --- AECS-1 §4.3.3 hidden HTML (top-level text/html bodies) -----------------------------
+
+ASCII_WS = "\t\n\f\r "
+HIDING_DECLARATIONS = {("display", "none"), ("visibility", "hidden")}
+EXCLUDED_ELEMENTS = {"head", "title", "style", "script", "template"}
+VOID_ELEMENTS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
+                 "source", "track", "wbr"}
+
+
+def remove_css_comments(value: str) -> str:
+    """Remove each /* ... */; a comment with no */ runs to the end of the value."""
+    out, pos = [], 0
+    while True:
+        start = value.find("/*", pos)
+        if start < 0:
+            out.append(value[pos:])
+            return "".join(out)
+        out.append(value[pos:start])
+        end = value.find("*/", start + 2)
+        if end < 0:
+            return "".join(out)
+        pos = end + 2
+
+
+def style_hides(style: str) -> bool:
+    """True when an inline style (character references already decoded) has a declaration
+    display:none or visibility:hidden under the §4.3.3 matching rule."""
+    for declaration in remove_css_comments(style).split(";"):
+        if ":" not in declaration:
+            continue
+        name, value = declaration.split(":", 1)
+        name, value = name.strip(ASCII_WS).lower(), value.strip(ASCII_WS).lower()
+        if value.endswith("!important"):
+            value = value[:-len("!important")].strip(ASCII_WS)
+        if (name, value) in HIDING_DECLARATIONS:
+            return True
+    return False
+
+
+class HiddenTextParser(html.parser.HTMLParser):
+    """Sorts the text of a well-formed HTML body into visible and hidden (§4.3.3). Text of
+    excluded elements and comments is neither. Enough for the fixtures, not a full tree builder."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack, self.visible, self.hidden = [], [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in VOID_ELEMENTS:
+            return
+        attributes = dict(attrs)
+        hides = "hidden" in attributes or style_hides(attributes.get("style") or "")
+        self.stack.append((tag, hides))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                return
+
+    def handle_data(self, data):
+        if any(tag in EXCLUDED_ELEMENTS for tag, _ in self.stack):
+            return
+        (self.hidden if any(hides for _, hides in self.stack) else self.visible).append(data)
+
+
+def html_text(markup: str):
+    """(visible text, hidden text) of an HTML body."""
+    parser = HiddenTextParser()
+    parser.feed(markup)
+    parser.close()
+    return "".join(parser.visible), "".join(parser.hidden)
+
+
 def read_message(octets: bytes):
     """The header-derived inputs to §5 and the warnings this checker can determine."""
-    fields, body = split_message(octets)
+    fields, body, skipped = split_message(octets)
     headers, warnings = {}, set()
+    if skipped:
+        warnings.add("malformed-mime")
     for name, raw in fields:
         try:
             value = raw.decode("utf-8")
@@ -470,25 +561,35 @@ def read_message(octets: bytes):
             warnings.add("charset-fallback")
     mime_type, params = content_type(headers.get("content-type"))
     encoding = strip_ws(headers.get("content-transfer-encoding", "7bit")).lower()
+    html = None
     if mime_type and mime_type.startswith("multipart/") and "boundary" in params:
         close = b"--" + params["boundary"].encode("utf-8") + b"--"
         if not re.search(rb"(^|\n)" + re.escape(close), body):
             warnings.add("malformed-mime")
     elif (mime_type is None or mime_type.startswith("text/")) and encoding in ("7bit", "8bit", "binary"):
-        if decode_text(body, params.get("charset"))[1]:
+        text, fallback = decode_text(body, params.get("charset"))
+        if fallback:
             warnings.add("charset-fallback")
+        if mime_type == "text/html":
+            html = html_text(text)
+            if html[1].strip(WHITE_SPACE):
+                warnings.add("hidden-content")
+    from_value, from_fallback = metadata_from(headers.get("from"))
+    if from_fallback:
+        warnings.add("charset-fallback")
     msg = {
         "references": extract_ids(headers.get("references")),
         "inReplyTo": headers.get("in-reply-to"),
         "messageId": headers.get("message-id"),
-        "from": (metadata_from(headers.get("from")) or {}).get("email"),
+        "from": (from_value or {}).get("email"),
         "subject": subject,
         "date": headers.get("date"),
     }
     own_id = valid_message_id(headers.get("message-id"))
     if own_id is None:
         warnings.add("message-id-synthesized")
-    msg["metadataFrom"] = metadata_from(headers.get("from"))
+    msg["metadataFrom"] = from_value
+    msg["html"] = html
     return msg, own_id, warnings
 
 
@@ -505,7 +606,8 @@ def raw_full_encoding(octets: bytes) -> str:
 
 # Warnings the specification requires whenever this checker finds them. A fixture must list
 # each one that applies; any other warning it lists must be one this checker also finds.
-REQUIRED_WARNINGS = {"message-id-synthesized", "duplicate-header", "charset-fallback", "malformed-mime"}
+REQUIRED_WARNINGS = {"message-id-synthesized", "duplicate-header", "charset-fallback", "malformed-mime",
+                     "hidden-content"}
 
 
 def check_message_fixture(fixture):
@@ -521,10 +623,21 @@ def check_message_fixture(fixture):
     got["threadId"], got["threadIdSource"] = thread_id_and_source(msg)
     got["metadataFrom"] = msg["metadataFrom"]
     for key, value in want.items():
-        if key == "warningsInclude":
+        if key in ("warningsInclude", "textMustContain", "textMustNotContain"):
             continue
         if got.get(key) != value:
             problems.append(f"{key}: got={got.get(key)!r} want={value!r}")
+    if "textMustContain" in want or "textMustNotContain" in want:
+        if msg["html"] is None:
+            problems.append("text checks need a top-level text/html body this checker can read")
+        else:
+            visible, hidden = msg["html"]
+            for snippet in want.get("textMustContain", []):
+                if snippet not in visible:
+                    problems.append(f"textMustContain is not visible text under §4.3.3: {snippet!r}")
+            for snippet in want.get("textMustNotContain", []):
+                if snippet in visible or snippet not in hidden:
+                    problems.append(f"textMustNotContain is not hidden text under §4.3.3: {snippet!r}")
     expected_warnings = set(want.get("warningsInclude", []))
     for warning in sorted(expected_warnings - warnings):
         problems.append(f"warningsInclude lists {warning!r}, which this checker does not find")
