@@ -5,11 +5,18 @@ title: "2. Installation & Setup"
 
 ### 2.1 Install
 
+`@mvrx/aecs` is not published to npm yet. Build it from the repository; the package lives
+in `examples/typescript/`:
+
 ```bash
-npm install @mvrx/aecs
-# or
-pnpm add @mvrx/aecs
+git clone https://github.com/mvrxapp/aecs.git
+cd aecs
+pnpm install --frozen-lockfile
+pnpm build
 ```
+
+Then depend on it by path, for example `pnpm add ./aecs/examples/typescript` from your
+project. The rest of this guide imports it as `@mvrx/aecs`.
 
 ### 2.2 Cloudflare Workers — Full Setup
 
@@ -61,7 +68,7 @@ The SDK integrates natively with every Cloudflare service used in an email platf
 | `EMAIL` | `sendEmail()`, `compose.send()`, auto-replies |
 | `DB` | Thread/message persistence via built-in D1 helpers |
 | `BLOBS` | Raw email archival, attachment storage, sent-copy archival |
-| `CACHE` | EAS credential caching, hot-path lookups |
+| `CACHE` | Credential caching, hot-path lookups |
 | `RELAY` | Real-time `new_message` / `rule_fired` events to connected clients |
 | `AI` | Workers AI provider — classify, summarise, draft, improve |
 | `CLASSIFY_Q` | Async spam/category classification without blocking ingest |

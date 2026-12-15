@@ -5,16 +5,16 @@ title: "3. Core API"
 
 ### 3.1 `parse(source, options?)`
 
-The primary entry point. Accepts a Cloudflare `ForwardableEmailMessage`, a raw RFC 5322 string, or a `ReadableStream<Uint8Array>`.
+The primary entry point. Accepts a Cloudflare `ForwardableEmailMessage` (anything with a `raw` stream), a raw RFC 5322 string, an `ArrayBuffer`, a `Uint8Array` or a `ReadableStream<Uint8Array>`.
 
 ```typescript
 function parse(
-  source: ForwardableEmailMessage | ReadableStream<Uint8Array> | string,
+  source: string | ArrayBuffer | Uint8Array | ReadableStream<Uint8Array> | { raw: ReadableStream<Uint8Array> },
   options?: ParseOptions
-): Promise<NormalizedEmail>
+): Promise<ParsedEmail>   // a NormalizedEmail plus a forAI(options?) render method
 ```
 
-Returns a `NormalizedEmail` object (AECS-1 schema). All fields are populated where source data permits; unavailable fields are `null`.
+Returns a `NormalizedEmail` object (AECS-1 schema) with a `forAI()` method for rendering. All fields are populated where source data permits; unavailable fields are `null`.
 
 ---
 
@@ -36,18 +36,20 @@ interface NormalizedEmail {
   };
 
   content: {
-    rawFull: string | null;      // complete RFC 5322 message
-    raw:     string | null;      // body only, quoted history present
+    rawFull: string | null;      // original message octets: UTF-8 text, or base64 (see rawFullEncoding)
+    rawFullEncoding?: "utf8" | "base64" | null;
+    raw:     string | null;      // body only, quoted history present (deprecated in AECS-1 1.2)
     html:    string | null;      // HTML part of latest content
     text:    string | null;      // plain text of latest content
     clean:   string | null;      // quotes and signatures stripped; authored lines always kept (AECS-1 §4.3.1)
-    forAI:   string | null;      // LLM-optimised (see Section 4)
+    forAI:   string | null;      // derived only from clean, bounded in code points; never wrapped (AECS-1 §4.3.4)
   };
 
   thread: {
     position:  number | null;    // 0 = earliest by metadata.timestamp; null until thread-reconciled (see §5.2)
     inReplyTo: string | null;
     references: string[];
+    threadIdSource?: "references" | "in-reply-to" | "message-id" | "fallback";
   };
 
   attachments: Attachment[];
@@ -55,11 +57,16 @@ interface NormalizedEmail {
   processing: {
     processedAt:      string;             // ISO 8601 UTC
     specVersion:      string;             // "1.2"
+    producer?:        { name: string; version: string };
     cleanFallback?:   boolean;            // true when clean fell back to text (AECS-1 §4.3.1)
     forAITruncated?:  boolean;            // true when forAI was cut (AECS-1 §4.3.4)
-    warnings:         string[];           // registered warning codes (AECS-1 §4.7)
-    x_attachmentErrors: AttachmentError[]; // non-fatal errors during onAttachment (custom field, AECS-1 §9)
+    warnings?:        string[];           // registered warning codes (AECS-1 §4.6)
+    x_attachmentErrors?: AttachmentError[]; // non-fatal errors during onAttachment (custom field, AECS-1 §9)
   };
+}
+
+interface ParsedEmail extends NormalizedEmail {
+  forAI(options?: ForAIOptions): string;  // content.forAI rendered with a wrapper, if one is set
 }
 
 interface Address {
@@ -132,13 +139,15 @@ const context = thread.forAI({ maxMessages: 10, maxCharsPerMessage: 2000 });
 
 ```typescript
 interface ParseOptions {
-  maxBodyBytes?:     number;                              // default: 1_000_000
-  forAIMaxChars?:    number;                              // default: 8_000
+  maxBodyBytes?:     number;                              // default: 10 MiB
+  forAIMaxChars?:    number;                              // default: 8_000 code points
   cleaner?:          (text: string) => string | Promise<string>;
-  wrapper?:          ForAIWrapper;
+  wrapper?:          ForAIWrapper | null;                 // used by email.forAI() only; never stored
   onAttachment?:     AttachmentHandler;
-  threadIdResolver?: (headers: RawHeaders) => string;
-  specVersion?:      string;
+  threadIdResolver?: (headers: RawHeaders) => string | Promise<string>;
+  specVersion?:      string;                              // default: "1.2"
+  attachmentsInForAI?:      boolean;                      // default: false; render-time only
+  attachmentsForAIOptions?: AttachmentsForAIOptions;
 }
 ```
 
@@ -189,7 +198,7 @@ const transport = cfTransport(env.EMAIL);
 const transport = smtpTransport({
   host: "smtp.mx.cloudflare.net",
   port: 587,
-  auth: { user: "your@domain.com", pass: env.SMTP_PASS },
+  auth: { user: "you@example.com", pass: env.SMTP_PASS },
 });
 ```
 

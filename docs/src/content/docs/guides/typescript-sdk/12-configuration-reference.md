@@ -7,15 +7,15 @@ title: "12. Configuration Reference"
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `maxBodyBytes` | `number` | `1_000_000` | Max bytes read from message body |
-| `forAIMaxChars` | `number` | `8_000` | Max chars in `content.forAI` |
+| `maxBodyBytes` | `number` | 10 MiB | Max bytes read from the message |
+| `forAIMaxChars` | `number` | `8_000` | Max code points in `content.forAI` |
 | `cleaner` | `fn` | built-in | Custom quote/signature stripper. Receives the full `text`, quotes included |
-| `wrapper` | `ForAIWrapper` | none | Delimiter wrapper for `forAI` |
+| `wrapper` | `ForAIWrapper` | none | Delimiter wrapper applied by `email.forAI()`; never stored in `content.forAI` |
 | `onAttachment` | `fn` | none | Callback per attachment during parse |
-| `attachmentsInForAI` | `boolean` | `false` | Append `att.extractedText` to `content.forAI` *(roadmap — attachment processors, [§9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue); not in the current `ParseOptions` type)* |
-| `attachmentsForAIOptions` | `AttachmentsForAIOptions` | defaults | Controls per-attachment limits and wrapping *(roadmap — attachment processors, [§9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue); not in the current `ParseOptions` type)* |
-| `threadIdResolver` | `fn` | AECS-1 [§5](/aecs/specs/aecs-1/07-threading-algorithm/) | Custom `threadId` calculation |
-| `specVersion` | `string` | SDK default | Stamp in `processing.specVersion` |
+| `attachmentsInForAI` | `boolean` | `false` | Append `att.extractedText` when rendering with `email.forAI()`; never stored in `content.forAI`. Something must set `extractedText` first, such as your `onAttachment` handler (the built-in processors in [§9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue) are roadmap) |
+| `attachmentsForAIOptions` | `AttachmentsForAIOptions` | defaults | Per-attachment and total limits, wrapping and content-type filter for `attachmentsInForAI` |
+| `threadIdResolver` | `fn` | AECS-1 [§5](/aecs/specs/aecs-1/07-threading/) | Custom `threadId` calculation |
+| `specVersion` | `string` | `"1.2"` | Stamp in `processing.specVersion` |
 
 ### 12.2 `ThreadForAIOptions`
 

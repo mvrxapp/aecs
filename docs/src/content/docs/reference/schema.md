@@ -10,10 +10,11 @@ is the machine-checkable JSON Schema for the `NormalizedEmail` object defined in
 properties at every level, so a consumer that validates against it keeps working when later
 versions add fields (AECS-1 §9).
 
-It ships inside the `@mvrx/aecs` npm package:
+The TypeScript example package (`examples/typescript/`, not published to npm) also ships
+it as a subpath export:
 
 ```ts
 import schema from "@mvrx/aecs/schema";
 ```
 
-or fetch it directly from the repo at the path above.
+Any other implementation can read it from the repository at the path above.

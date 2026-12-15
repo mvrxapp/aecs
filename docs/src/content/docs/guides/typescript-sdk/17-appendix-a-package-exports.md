@@ -4,15 +4,16 @@ title: "Appendix A: Package Exports"
 
 
 > **Implementation note:** this appendix documents the target export surface for the
-> full SDK described in this document. Today, only `@mvrx/aecs` (core) and the
-> `@mvrx/aecs/adapters`, `@mvrx/aecs/content`, `@mvrx/aecs/thread`,
-> `@mvrx/aecs/threading`, `@mvrx/aecs/wrappers`, and `@mvrx/aecs/types` subpaths are
-> published, and only the `parse()`/`NormalizedEmail`/`EmailThread`/threading/content-level/
-> wrapper exports listed under `@mvrx/aecs` below actually exist. `sendEmail`, `d1Init`,
+> full SDK described in this document. Today `@mvrx/aecs` (core) and the
+> `/attachments`, `/content`, `/decisions`, `/parse`, `/thread`, `/threading`, `/types`,
+> `/wrappers` and `/schema` subpaths are published. Of the exports listed below, only
+> `parse()`, `NormalizedEmail`, `EmailThread` and the wrappers exist, plus the threading,
+> content-level, decision-model and `buildAttachmentContext()` helpers. `sendEmail`, `d1Init`,
 > `d1Store`, `getThread`, `getMessage`, `listMessages`, `evaluateRules`, `Rule`, `Action`,
-> `Condition`, `OutboundEmail`, and every other subpath below (`/providers`, `/transports`,
-> `/relay`, `/tools`, `/ai-tools`, `/compose`, `/attachments`) are roadmap — see the
-> Implementation Status note near the top of this document.
+> `Condition`, `OutboundEmail`, the processors and `attachmentsForAI()` under
+> `/attachments`, and the `/providers`, `/transports`, `/relay`, `/tools`, `/ai-tools` and
+> `/compose` subpaths are roadmap; see the Implementation Status note near the top of
+> this document.
 
 ```
 @mvrx/aecs              — parse(), sendEmail(), d1Init(), d1Store(), getThread(),

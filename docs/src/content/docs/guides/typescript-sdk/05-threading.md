@@ -6,13 +6,14 @@ title: "5. Threading"
 ### 5.1 Algorithm (AECS-1 §5)
 
 ```
-1. References present     → first entry that is a VALID Message-ID (not just list[0])
-2. In-Reply-To valid       → that Message-ID
-3. Own Message-ID valid    → use it (root message)
-4. No valid Message-ID     → SHA-256(from + ":" + subject_lower_NFC + ":" + date_utc), UTF-8 encoded
+1. References present     → first entry that is a VALID Message-ID (not just list[0])   threadIdSource "references"
+2. In-Reply-To valid       → that Message-ID                                            threadIdSource "in-reply-to"
+3. Own Message-ID valid    → use it (root message)                                      threadIdSource "message-id"
+4. No valid Message-ID     → SHA-256(from_lower + ":" + subject_lower_trimmed + ":" + date_utc),
+                             each part NFC, UTF-8 encoded, lowercase hex               threadIdSource "fallback"
 ```
 
-Angle brackets stripped. Whitespace trimmed. "Valid" has a precise definition (AECS-1 [§5.1](/aecs/specs/aecs-1/07-threading-algorithm/#51-validity-of-a-message-id))
+Angle brackets stripped. Whitespace trimmed. "Valid" has a precise definition (AECS-1 [§5.1](/aecs/specs/aecs-1/07-threading/#51-validity-of-a-message-id))
 — not every list entry counts, and validity gates whether rule 4 fires at all. Result is
 always stable regardless of processing order.
 
@@ -44,7 +45,7 @@ const email = await parse(incoming);
 ```typescript
 const email = await parse(message, {
   threadIdResolver: (headers) =>
-    `support:${headers.from.email}:${headers.subject?.toLowerCase()}`,
+    `support:${headers.from?.toLowerCase()}:${headers.subject?.toLowerCase()}`,
 });
 ```
 

@@ -4,7 +4,7 @@
 **Guide version:** 0.6.0-draft  
 **Date:** 2026-12-15  
 **Authors:** MVRX Group  
-**Describes an implementation of:** [AECS-1](../specs/AECS-1-ai-email-consumption.md) (the code implements 1.1 and is being updated to the 1.2 draft)
+**Describes an implementation of:** [AECS-1](../specs/AECS-1-ai-email-consumption.md) 1.2.0-draft (the example code follows the 1.2 draft)
 
 > **This is not a specification.** It describes one example implementation of AECS-1, written in TypeScript, and how to run it on Cloudflare (Email Routing, Workers AI, D1, R2, KV, Durable Objects, Queues). Nothing here is required to conform to AECS-1, and other languages and platforms are equally valid. If this guide disagrees with AECS-1, AECS-1 is right. Until 2026-12-15 this document was published as "AECS-SDK-1"; that name is retired. Words such as MUST and SHOULD below describe this implementation's own contract, not AECS-1 conformance.
 
@@ -24,7 +24,7 @@
 > `sendEmail()` ([§3.5](/aecs/guides/typescript-sdk/03-core-api/#35-emailtransport)–[3.6](/aecs/guides/typescript-sdk/03-core-api/#36-sendemailmessage-transport)), text-generation AI provider connectors ([§6.1](/aecs/guides/typescript-sdk/06-ai-provider-interface/#61-interface)–[6.2](/aecs/guides/typescript-sdk/06-ai-provider-interface/#62-pre-built-connectors)), deterministic and
 > AI-powered analysis tools ([§7](/aecs/guides/typescript-sdk/07-ai-tools-analysis/)), AI compose ([§8](/aecs/guides/typescript-sdk/08-ai-compose-writing-surfaces/)), attachment processors and the
 > attachment-to-LLM aggregation helpers ([§9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue)), the rules engine ([§15](/aecs/guides/typescript-sdk/15-rules-engine/)), the
-> real-time `UserRelay`/SSE relay ([§16](/aecs/guides/typescript-sdk/16-real-time-events-userhub/)), and EAS/MCP/hosted-service surfaces. These
+> real-time `UserRelay`/SSE relay ([§16](/aecs/guides/typescript-sdk/16-real-time-events-userrelay/)), and MCP or hosted-service surfaces. These
 > MUST be implemented through the public SDK surface described here rather than
 > bypassed in commercial code once built. Sections below that specify a roadmap
 > module carry a `Status: Roadmap` banner.
@@ -50,11 +50,18 @@ The AECS SDK (`@mvrx/aecs`) is an example TypeScript implementation of AECS-1. I
 
 ### 2.1 Install
 
+`@mvrx/aecs` is not published to npm yet. Build it from the repository; the package lives
+in `examples/typescript/`:
+
 ```bash
-npm install @mvrx/aecs
-# or
-pnpm add @mvrx/aecs
+git clone https://github.com/mvrxapp/aecs.git
+cd aecs
+pnpm install --frozen-lockfile
+pnpm build
 ```
+
+Then depend on it by path, for example `pnpm add ./aecs/examples/typescript` from your
+project. The rest of this guide imports it as `@mvrx/aecs`.
 
 ### 2.2 Cloudflare Workers — Full Setup
 
@@ -106,7 +113,7 @@ The SDK integrates natively with every Cloudflare service used in an email platf
 | `EMAIL` | `sendEmail()`, `compose.send()`, auto-replies |
 | `DB` | Thread/message persistence via built-in D1 helpers |
 | `BLOBS` | Raw email archival, attachment storage, sent-copy archival |
-| `CACHE` | EAS credential caching, hot-path lookups |
+| `CACHE` | Credential caching, hot-path lookups |
 | `RELAY` | Real-time `new_message` / `rule_fired` events to connected clients |
 | `AI` | Workers AI provider — classify, summarise, draft, improve |
 | `CLASSIFY_Q` | Async spam/category classification without blocking ingest |
@@ -152,16 +159,16 @@ CF Email Routing can also forward to verified email addresses — useful when no
 
 ### 3.1 `parse(source, options?)`
 
-The primary entry point. Accepts a Cloudflare `ForwardableEmailMessage`, a raw RFC 5322 string, or a `ReadableStream<Uint8Array>`.
+The primary entry point. Accepts a Cloudflare `ForwardableEmailMessage` (anything with a `raw` stream), a raw RFC 5322 string, an `ArrayBuffer`, a `Uint8Array` or a `ReadableStream<Uint8Array>`.
 
 ```typescript
 function parse(
-  source: ForwardableEmailMessage | ReadableStream<Uint8Array> | string,
+  source: string | ArrayBuffer | Uint8Array | ReadableStream<Uint8Array> | { raw: ReadableStream<Uint8Array> },
   options?: ParseOptions
-): Promise<NormalizedEmail>
+): Promise<ParsedEmail>   // a NormalizedEmail plus a forAI(options?) render method
 ```
 
-Returns a `NormalizedEmail` object (AECS-1 schema). All fields are populated where source data permits; unavailable fields are `null`.
+Returns a `NormalizedEmail` object (AECS-1 schema) with a `forAI()` method for rendering. All fields are populated where source data permits; unavailable fields are `null`.
 
 ---
 
@@ -183,18 +190,20 @@ interface NormalizedEmail {
   };
 
   content: {
-    rawFull: string | null;      // complete RFC 5322 message
-    raw:     string | null;      // body only, quoted history present
+    rawFull: string | null;      // original message octets: UTF-8 text, or base64 (see rawFullEncoding)
+    rawFullEncoding?: "utf8" | "base64" | null;
+    raw:     string | null;      // body only, quoted history present (deprecated in AECS-1 1.2)
     html:    string | null;      // HTML part of latest content
     text:    string | null;      // plain text of latest content
     clean:   string | null;      // quotes and signatures stripped; authored lines always kept (AECS-1 §4.3.1)
-    forAI:   string | null;      // LLM-optimised (see Section 4)
+    forAI:   string | null;      // derived only from clean, bounded in code points; never wrapped (AECS-1 §4.3.4)
   };
 
   thread: {
     position:  number | null;    // 0 = earliest by metadata.timestamp; null until thread-reconciled (see §5.2)
     inReplyTo: string | null;
     references: string[];
+    threadIdSource?: "references" | "in-reply-to" | "message-id" | "fallback";
   };
 
   attachments: Attachment[];
@@ -202,11 +211,16 @@ interface NormalizedEmail {
   processing: {
     processedAt:      string;             // ISO 8601 UTC
     specVersion:      string;             // "1.2"
+    producer?:        { name: string; version: string };
     cleanFallback?:   boolean;            // true when clean fell back to text (AECS-1 §4.3.1)
     forAITruncated?:  boolean;            // true when forAI was cut (AECS-1 §4.3.4)
-    warnings:         string[];           // registered warning codes (AECS-1 §4.7)
-    x_attachmentErrors: AttachmentError[]; // non-fatal errors during onAttachment (custom field, AECS-1 §9)
+    warnings?:        string[];           // registered warning codes (AECS-1 §4.6)
+    x_attachmentErrors?: AttachmentError[]; // non-fatal errors during onAttachment (custom field, AECS-1 §9)
   };
+}
+
+interface ParsedEmail extends NormalizedEmail {
+  forAI(options?: ForAIOptions): string;  // content.forAI rendered with a wrapper, if one is set
 }
 
 interface Address {
@@ -279,13 +293,15 @@ const context = thread.forAI({ maxMessages: 10, maxCharsPerMessage: 2000 });
 
 ```typescript
 interface ParseOptions {
-  maxBodyBytes?:     number;                              // default: 1_000_000
-  forAIMaxChars?:    number;                              // default: 8_000
+  maxBodyBytes?:     number;                              // default: 10 MiB
+  forAIMaxChars?:    number;                              // default: 8_000 code points
   cleaner?:          (text: string) => string | Promise<string>;
-  wrapper?:          ForAIWrapper;
+  wrapper?:          ForAIWrapper | null;                 // used by email.forAI() only; never stored
   onAttachment?:     AttachmentHandler;
-  threadIdResolver?: (headers: RawHeaders) => string;
-  specVersion?:      string;
+  threadIdResolver?: (headers: RawHeaders) => string | Promise<string>;
+  specVersion?:      string;                              // default: "1.2"
+  attachmentsInForAI?:      boolean;                      // default: false; render-time only
+  attachmentsForAIOptions?: AttachmentsForAIOptions;
 }
 ```
 
@@ -336,7 +352,7 @@ const transport = cfTransport(env.EMAIL);
 const transport = smtpTransport({
   host: "smtp.mx.cloudflare.net",
   port: 587,
-  auth: { user: "your@domain.com", pass: env.SMTP_PASS },
+  auth: { user: "you@example.com", pass: env.SMTP_PASS },
 });
 ```
 
@@ -487,12 +503,12 @@ rawFull  →  raw  →  text  →  clean  →  forAI
 
 | Level | Description |
 |---|---|
-| `rawFull` | Complete RFC 5322 bytes — all headers, MIME parts, encodings. For archival. |
-| `raw` | Latest body only — headers removed, quoted history present, transfer encoding decoded. |
+| `rawFull` | The original message octets: all headers, MIME parts, encodings. UTF-8 text, or base64 with `rawFullEncoding: "base64"` when the octets are not valid UTF-8. For archival. |
+| `raw` | Latest body only: headers removed, quoted history present, transfer encoding decoded. Deprecated in AECS-1 1.2. |
 | `html` | HTML part of latest content. `null` for plain-text messages. |
 | `text` | Plain text of latest content. Derived from `html` if no plain-text part. |
 | `clean` | `text` with quoted reply history and email signatures removed. Authored lines are never removed ([AECS-1 §4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation)). |
-| `forAI` | `clean` with whitespace normalised, inline image references removed, forwarded headers collapsed, optional delimiters applied, truncated to `forAIMaxChars`. |
+| `forAI` | Derived only from `clean`: whitespace normalised, invisible characters removed, bounded to `forAIMaxChars` code points. A cut keeps the start and the end and sets `processing.forAITruncated`. Never carries a wrapper or attachment text; `email.forAI()` adds those when rendering. |
 
 The default cleaner follows the content-preservation rules in [AECS-1 §4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation):
 
@@ -518,13 +534,14 @@ const email = await parse(message, {
 ### 5.1 Algorithm (AECS-1 §5)
 
 ```
-1. References present     → first entry that is a VALID Message-ID (not just list[0])
-2. In-Reply-To valid       → that Message-ID
-3. Own Message-ID valid    → use it (root message)
-4. No valid Message-ID     → SHA-256(from + ":" + subject_lower_NFC + ":" + date_utc), UTF-8 encoded
+1. References present     → first entry that is a VALID Message-ID (not just list[0])   threadIdSource "references"
+2. In-Reply-To valid       → that Message-ID                                            threadIdSource "in-reply-to"
+3. Own Message-ID valid    → use it (root message)                                      threadIdSource "message-id"
+4. No valid Message-ID     → SHA-256(from_lower + ":" + subject_lower_trimmed + ":" + date_utc),
+                             each part NFC, UTF-8 encoded, lowercase hex               threadIdSource "fallback"
 ```
 
-Angle brackets stripped. Whitespace trimmed. "Valid" has a precise definition (AECS-1 [§5.1](/aecs/specs/aecs-1/07-threading-algorithm/#51-validity-of-a-message-id))
+Angle brackets stripped. Whitespace trimmed. "Valid" has a precise definition (AECS-1 [§5.1](/aecs/specs/aecs-1/07-threading/#51-validity-of-a-message-id))
 — not every list entry counts, and validity gates whether rule 4 fires at all. Result is
 always stable regardless of processing order.
 
@@ -556,7 +573,7 @@ const email = await parse(incoming);
 ```typescript
 const email = await parse(message, {
   threadIdResolver: (headers) =>
-    `support:${headers.from.email}:${headers.subject?.toLowerCase()}`,
+    `support:${headers.from?.toLowerCase()}:${headers.subject?.toLowerCase()}`,
 });
 ```
 
@@ -1372,7 +1389,8 @@ Always use `content.forAI` as LLM input. `rawFull` contains headers, MIME bounda
 
 ```typescript
 const email = await parse(message, { forAIMaxChars: 4_000 });
-// Truncated output ends with "\n[truncated]"
+// A cut keeps the start and the end with a "[truncated]" line between them.
+// Test email.processing.forAITruncated, not the marker: a sender can type it.
 ```
 
 ### 11.4 Validate Sender via DKIM
@@ -1426,15 +1444,15 @@ way `forAIMaxChars` ([§11.3](/aecs/guides/typescript-sdk/11-security-best-pract
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `maxBodyBytes` | `number` | `1_000_000` | Max bytes read from message body |
-| `forAIMaxChars` | `number` | `8_000` | Max chars in `content.forAI` |
+| `maxBodyBytes` | `number` | 10 MiB | Max bytes read from the message |
+| `forAIMaxChars` | `number` | `8_000` | Max code points in `content.forAI` |
 | `cleaner` | `fn` | built-in | Custom quote/signature stripper. Receives the full `text`, quotes included |
-| `wrapper` | `ForAIWrapper` | none | Delimiter wrapper for `forAI` |
+| `wrapper` | `ForAIWrapper` | none | Delimiter wrapper applied by `email.forAI()`; never stored in `content.forAI` |
 | `onAttachment` | `fn` | none | Callback per attachment during parse |
-| `attachmentsInForAI` | `boolean` | `false` | Append `att.extractedText` to `content.forAI` *(roadmap — attachment processors, [§9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue); not in the current `ParseOptions` type)* |
-| `attachmentsForAIOptions` | `AttachmentsForAIOptions` | defaults | Controls per-attachment limits and wrapping *(roadmap — attachment processors, [§9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue); not in the current `ParseOptions` type)* |
-| `threadIdResolver` | `fn` | AECS-1 [§5](/aecs/specs/aecs-1/07-threading-algorithm/) | Custom `threadId` calculation |
-| `specVersion` | `string` | SDK default | Stamp in `processing.specVersion` |
+| `attachmentsInForAI` | `boolean` | `false` | Append `att.extractedText` when rendering with `email.forAI()`; never stored in `content.forAI`. Something must set `extractedText` first, such as your `onAttachment` handler (the built-in processors in [§9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue) are roadmap) |
+| `attachmentsForAIOptions` | `AttachmentsForAIOptions` | defaults | Per-attachment and total limits, wrapping and content-type filter for `attachmentsInForAI` |
+| `threadIdResolver` | `fn` | AECS-1 [§5](/aecs/specs/aecs-1/07-threading/) | Custom `threadId` calculation |
+| `specVersion` | `string` | `"1.2"` | Stamp in `processing.specVersion` |
 
 ### 12.2 `ThreadForAIOptions`
 
@@ -1601,8 +1619,8 @@ export default {
     // 2. Persist (extractedText is stored in aecs_attachments.extracted_text)
     await d1Store(env.DB, email);
 
-    // 3. At this point email.content.forAI contains the body + all extracted attachment text.
-    //    All AI tools below receive the full context automatically.
+    // 3. email.forAI() now renders the body + all extracted attachment text
+    //    (content.forAI itself stays body-only). The AI tools below use email.forAI().
 
     // Classify — does this need a reply?
     const intent = tools.detectIntent(email);
@@ -1995,15 +2013,16 @@ The reference `relayRouter()`/`UserRelay` is **fire-and-forget, at-most-once, no
 ## Appendix A: Package Exports
 
 > **Implementation note:** this appendix documents the target export surface for the
-> full SDK described in this document. Today, only `@mvrx/aecs` (core) and the
-> `@mvrx/aecs/adapters`, `@mvrx/aecs/content`, `@mvrx/aecs/thread`,
-> `@mvrx/aecs/threading`, `@mvrx/aecs/wrappers`, and `@mvrx/aecs/types` subpaths are
-> published, and only the `parse()`/`NormalizedEmail`/`EmailThread`/threading/content-level/
-> wrapper exports listed under `@mvrx/aecs` below actually exist. `sendEmail`, `d1Init`,
+> full SDK described in this document. Today `@mvrx/aecs` (core) and the
+> `/attachments`, `/content`, `/decisions`, `/parse`, `/thread`, `/threading`, `/types`,
+> `/wrappers` and `/schema` subpaths are published. Of the exports listed below, only
+> `parse()`, `NormalizedEmail`, `EmailThread` and the wrappers exist, plus the threading,
+> content-level, decision-model and `buildAttachmentContext()` helpers. `sendEmail`, `d1Init`,
 > `d1Store`, `getThread`, `getMessage`, `listMessages`, `evaluateRules`, `Rule`, `Action`,
-> `Condition`, `OutboundEmail`, and every other subpath below (`/providers`, `/transports`,
-> `/relay`, `/tools`, `/ai-tools`, `/compose`, `/attachments`) are roadmap — see the
-> Implementation Status note near the top of this document.
+> `Condition`, `OutboundEmail`, the processors and `attachmentsForAI()` under
+> `/attachments`, and the `/providers`, `/transports`, `/relay`, `/tools`, `/ai-tools` and
+> `/compose` subpaths are roadmap; see the Implementation Status note near the top of
+> this document.
 
 ```
 @mvrx/aecs              — parse(), sendEmail(), d1Init(), d1Store(), getThread(),
@@ -2056,18 +2075,17 @@ The reference `relayRouter()`/`UserRelay` is **fire-and-forget, at-most-once, no
 
 The SDK follows semantic versioning independently from the AECS-1 spec.
 
-- `@mvrx/aecs` `0.x` — implements AECS-1 `1.0.0` core (parser, threading, content levels)
-- `@mvrx/aecs` `1.0.0` — released when the full SDK surface in this document is stable
+- `@mvrx/aecs` `0.x`: follows the AECS-1 1.2 draft (parser, threading, content levels); 1.1.1 is the stable AECS-1 release
+- `@mvrx/aecs` `1.0.0`: released when the full SDK surface in this document is stable
 
-The spec version implemented is declared in `package.json`:
-```json
-{ "aecs": "1.0" }
-```
+The AECS-1 version an object follows is stamped in `processing.specVersion` (`"1.2"` by
+default; override with the `specVersion` parse option).
 
 ### Release History
 
 | Version | Date | Notes |
 |---|---|---|
+| 0.6.0-draft | 2026-12-15 | No longer a specification (formerly "AECS-SDK-1"); describes the example implementation as it follows the AECS-1 1.2 draft. [§3.2](/aecs/guides/typescript-sdk/03-core-api/#32-normalizedemail) adds `rawFullEncoding`, `threadIdSource`, `producer`, `warnings` and `x_attachmentErrors`; `forAI` is derived only from `clean` and never wrapped, so wrappers and attachment text apply only when rendering with `email.forAI()`. `processing.specVersion` is `"1.2"`. |
 | 0.5.0-draft | 2026-10-05 | [§3.7](/aecs/guides/typescript-sdk/03-core-api/#37-storage--d1init--d1store) storage now follows [AECS-1 Appendix C](/aecs/guides/storage/): a small hot `aecs_messages` row (with `forai`) separate from `aecs_bodies`, side tables for participants, references and thread summaries, mailbox-scoped SHA-256 keys, `content.html` moved to R2, optional FTS5 search, and idempotent writes. The schema and statements are published as tested files in `examples/storage/`. [§3.8](/aecs/guides/typescript-sdk/03-core-api/#38-query-api) notes which tiers each query reads. |
 | 0.4.0-draft | 2026-10-05 | Added [§6.3](/aecs/guides/typescript-sdk/06-ai-provider-interface/#63-decision-models-typed-answers) Decision Models: the typed `DecisionProvider` interface, connectors for TypeSafe Jev and Cloudflare Clef (System One wire format), a text-LLM adapter used until the OpenAI Decisions API publishes a schema, and `decideEmail()`. Implemented in `@mvrx/aecs/decisions`. No normative AECS-1 text changed. |
 | 0.3.1-draft | 2026-10-05 | Synced to [AECS-1 v1.1.0](../specs/AECS-1-ai-email-consumption.md) (content preservation). [§4](/aecs/guides/typescript-sdk/04-content-levels/) now describes the default cleaner accurately: authored lines after quotes are kept, quoted context is bounded, dividers are not quote boundaries, signature removal is size-limited, and an empty result falls back to `text`. Removed the incorrect claim that content is retained "when confidence is low". `processing.specVersion` is `"1.1"`; adds `processing.cleanFallback`. A custom `cleaner` now receives the full `text` instead of quote-stripped text. |

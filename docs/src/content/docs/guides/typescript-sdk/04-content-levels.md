@@ -10,12 +10,12 @@ rawFull  →  raw  →  text  →  clean  →  forAI
 
 | Level | Description |
 |---|---|
-| `rawFull` | Complete RFC 5322 bytes — all headers, MIME parts, encodings. For archival. |
-| `raw` | Latest body only — headers removed, quoted history present, transfer encoding decoded. |
+| `rawFull` | The original message octets: all headers, MIME parts, encodings. UTF-8 text, or base64 with `rawFullEncoding: "base64"` when the octets are not valid UTF-8. For archival. |
+| `raw` | Latest body only: headers removed, quoted history present, transfer encoding decoded. Deprecated in AECS-1 1.2. |
 | `html` | HTML part of latest content. `null` for plain-text messages. |
 | `text` | Plain text of latest content. Derived from `html` if no plain-text part. |
 | `clean` | `text` with quoted reply history and email signatures removed. Authored lines are never removed ([AECS-1 §4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation)). |
-| `forAI` | `clean` with whitespace normalised, inline image references removed, forwarded headers collapsed, optional delimiters applied, truncated to `forAIMaxChars`. |
+| `forAI` | Derived only from `clean`: whitespace normalised, invisible characters removed, bounded to `forAIMaxChars` code points. A cut keeps the start and the end and sets `processing.forAITruncated`. Never carries a wrapper or attachment text; `email.forAI()` adds those when rendering. |
 
 The default cleaner follows the content-preservation rules in [AECS-1 §4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation):
 

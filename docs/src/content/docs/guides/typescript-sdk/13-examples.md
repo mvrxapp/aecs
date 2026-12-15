@@ -139,8 +139,8 @@ export default {
     // 2. Persist (extractedText is stored in aecs_attachments.extracted_text)
     await d1Store(env.DB, email);
 
-    // 3. At this point email.content.forAI contains the body + all extracted attachment text.
-    //    All AI tools below receive the full context automatically.
+    // 3. email.forAI() now renders the body + all extracted attachment text
+    //    (content.forAI itself stays body-only). The AI tools below use email.forAI().
 
     // Classify — does this need a reply?
     const intent = tools.detectIntent(email);

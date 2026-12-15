@@ -38,7 +38,8 @@ Always use `content.forAI` as LLM input. `rawFull` contains headers, MIME bounda
 
 ```typescript
 const email = await parse(message, { forAIMaxChars: 4_000 });
-// Truncated output ends with "\n[truncated]"
+// A cut keeps the start and the end with a "[truncated]" line between them.
+// Test email.processing.forAITruncated, not the marker: a sender can type it.
 ```
 
 ### 11.4 Validate Sender via DKIM

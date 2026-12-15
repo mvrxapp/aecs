@@ -13,11 +13,24 @@ An implementation in any language runs the suite through a small driver program 
 JSON requests on standard input and answers on standard output. The contract is in
 [DRIVER.md](https://github.com/mvrxapp/aecs/blob/main/specs/conformance/DRIVER.md).
 
-`verify.py` is an independent checker that confirms the fixtures themselves agree with
-the specification:
+The runner, [`conformance/run.mjs`](https://github.com/mvrxapp/aecs/blob/main/conformance/run.mjs),
+feeds every fixture to a driver and reports each result. It needs Node 22. With Python's
+`jsonschema` package installed, it also checks every `normalize` result against the JSON
+Schema.
 
 ```bash
 git clone https://github.com/mvrxapp/aecs.git
 cd aecs
+node conformance/run.mjs -- <command that starts your driver>
+node conformance/run.mjs -- python3 examples/python/driver.py   # for example
+```
+
+An op the driver does not claim is reported as not claimed, not failed, so an
+implementation can state which profile it meets (Core producer, Content producer).
+
+`verify.py` is an independent checker that confirms the fixtures themselves agree with
+the specification:
+
+```bash
 python3 specs/conformance/verify.py
 ```
