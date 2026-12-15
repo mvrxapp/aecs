@@ -182,11 +182,11 @@ test("In-Reply-To: inReplyTo is the first extracted ID; threading tests the whol
   assert.equal(folded.threadId, "p1@example.com");
   assert.equal(folded.thread.threadIdSource, "in-reply-to");
 
-  // AECS-1 §5.1: validity is exactly one "@" with a character on each side; the threadId
-  // must not depend on any stricter grammar, so an ID with inner whitespace is still valid.
+  // AECS-1 1.2 §5.1: a Message-ID that contains whitespace or a control character is not
+  // valid, so an In-Reply-To with inner whitespace falls through to rule 3.
   const spaced = await parse(message(["From: a@example.com", "In-Reply-To: <p 1@example.com>"]));
-  assert.equal(spaced.threadId, "p 1@example.com");
-  assert.equal(spaced.thread.threadIdSource, "in-reply-to");
+  assert.equal(spaced.threadId, "m1@example.com");
+  assert.equal(spaced.thread.threadIdSource, "message-id");
 });
 
 test("invisible and control characters are removed from clean and forAI, not from text", async () => {
@@ -326,9 +326,12 @@ test("parsing is bounded: depth, part count, header size and address count", asy
   assert.ok(unterminated.processing.warnings.includes("malformed-mime"));
 });
 
-test("encoded CRLF in a header does not reach header-derived fields", async () => {
+test("encoded CRLF in a header never supplies a header", async () => {
   const email = await parse(message(["From: =?utf-8?q?Eve=0D=0ABcc=3A_x=40example=2Ecom?= <eve@example.com>", "Subject: =?utf-8?q?a=0D=0AX-Injected=3A_1?="]));
-  assert.equal(email.metadata.subject, "aX-Injected: 1");
+  // AECS-1 1.2 §4.2: structure is parsed before decoding, so the decoded CR and LF stay in the
+  // subject as text (they feed the rule 4 hash, §5.5) and start no field.
+  assert.equal(email.metadata.subject, "a\r\nX-Injected: 1");
+  assert.deepEqual(email.metadata.bcc, []);
   assert.ok(!/[\r\n]/.test(email.metadata.from.name));
   assert.equal(email.metadata.from.email, "eve@example.com");
 });

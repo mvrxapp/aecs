@@ -79,9 +79,12 @@ function append(target: number[], bytes: Uint8Array): void {
 
 // --- headers ---------------------------------------------------------------------------
 
-/** Unfold a header value: a line break followed by whitespace is removed (RFC 5322 §2.2.3). */
+/**
+ * Unfold a header value: a CRLF or bare LF before a space or tab is removed (RFC 5322 §2.2.3).
+ * A line ends only at CRLF or bare LF, so a bare CR is part of the value and stays (AECS-1 §4.2).
+ */
 function unfold(value: string): string {
-  return value.replace(/\r?\n(?=[ \t])/g, "").replace(/[\r\n]+/g, "");
+  return value.replace(/\r?\n(?=[ \t])/g, "");
 }
 
 /** Split a header block from its body. Returns the fields and where the body starts. */
@@ -126,7 +129,8 @@ export function parseHeaderBlock(
     const colon = decoded.text.indexOf(":");
     headers.push({
       name: decoded.text.slice(0, colon).trim().toLowerCase(),
-      value: unfold(decoded.text.slice(colon + 1)).trim(),
+      // Only the blanks around the value: a bare CR or other character stays (AECS-1 §4.2).
+      value: unfold(decoded.text.slice(colon + 1)).replace(/^[ \t]+|[ \t]+$/g, ""),
     });
   }
   return { headers, bodyStart };

@@ -19,6 +19,7 @@ import {
   normalizeDate,
   resolveThreadIdWithSource,
   toIsoUtcSeconds,
+  trimWhiteSpace,
   validMessageId,
 } from "./threading.js";
 import type {
@@ -341,10 +342,14 @@ function isForward(cleaned: CleanResult): boolean {
 
 // --- headers ------------------------------------------------------------------------------
 
-/** An unstructured header value with encoded words decoded and line breaks removed. */
+/**
+ * An unstructured header value with encoded words decoded, trimmed with the White_Space set.
+ * Decoded text is kept as it is: a CR or LF from an encoded word stays in the value and never
+ * starts a header (AECS-1 §4.2, §5.5).
+ */
 function decodedHeader(value: string | null, warnings: Warnings): string | null {
   if (value === null) return null;
-  return decodeEncodedWords(value, warnings).replace(/[\r\n]+/g, "").trim();
+  return trimWhiteSpace(decodeEncodedWords(trimWhiteSpace(value), warnings));
 }
 
 /** Most mailboxes read from one address header. */
@@ -361,7 +366,7 @@ function addresses(value: string | null): Address[] {
   for (const chunk of splitAddressList(value)) {
     for (const item of addressParser(chunk, { flatten: true })) {
       // AECS-1 §4.2: the addr-spec as written. Only the fallback thread hash lowercases it.
-      const email = (item.address ?? "").replace(/[\r\n]+/g, "").trim();
+      const email = trimWhiteSpace((item.address ?? "").replace(/[\r\n]+/g, ""));
       if (!email) continue;
       const name = (item.name ?? "").replace(/[\r\n]+/g, "").trim();
       out.push({ name: name || null, email });
@@ -476,9 +481,10 @@ function toAttachment(part: MimePart, id: string, warnings: Warnings): Attachmen
   };
 }
 
-/** UTF-8 octets as text, anything else as base64 (AECS-1 §4.3 rawFull fidelity). */
+/** Valid UTF-8 with no 0x00 octet as text, anything else as base64 (AECS-1 §4.3 rawFull fidelity). */
 function encodeRawFull(raw: Uint8Array): { rawFull: string; rawFullEncoding: "utf8" | "base64" } {
   try {
+    if (raw.includes(0x00)) throw new Error("NUL octet");
     return { rawFull: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw), rawFullEncoding: "utf8" };
   } catch {
     let binary = "";
