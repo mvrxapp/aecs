@@ -1,0 +1,23 @@
+{
+  "description": "A charset label is trimmed of ASCII whitespace only, so a U+00A0 inside the quotes leaves an unknown label and the body falls back to windows-1252.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNoYXJzZXQtbGFiZWwtbm9uLWFzY2lpLXNwYWNlQGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PSLCoHdpbmRvd3MtMTI1MSINCg0Kz/Do4uXyDQo="
+  },
+  "expected": {
+    "messageId": "charset-label-non-ascii-space@example.com",
+    "threadId": "charset-label-non-ascii-space@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNoYXJzZXQtbGFiZWwtbm9uLWFzY2lpLXNwYWNlQGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PSLCoHdpbmRvd3MtMTI1MSINCg0Kz/Do4uXyDQo=",
+    "textMustContain": [
+      "Ïðèâåò"
+    ],
+    "textMustNotContain": [
+      "Привет"
+    ],
+    "warningsInclude": [
+      "charset-fallback"
+    ]
+  }
+}

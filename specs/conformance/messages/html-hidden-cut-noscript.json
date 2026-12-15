@@ -1,0 +1,22 @@
+{
+  "description": "A noscript start tag in the head ends the readable content: the element and everything after it are hidden.",
+  "specSection": "AECS-1 §4.3.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGh0bWwtaGlkZGVuLWN1dC1ub3NjcmlwdEBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9odG1sOyBjaGFyc2V0PVVURi04DQoNCjxoZWFkPjwvaGVhZD48bm9zY3JpcHQgaGlkZGVuPlNFQ1JFVDwvbm9zY3JpcHQ+QUZURVI="
+  },
+  "expected": {
+    "messageId": "html-hidden-cut-noscript@example.com",
+    "threadId": "html-hidden-cut-noscript@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <html-hidden-cut-noscript@example.com>\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<head></head><noscript hidden>SECRET</noscript>AFTER",
+    "textMustContain": [],
+    "textMustNotContain": [
+      "SECRET",
+      "AFTER"
+    ],
+    "warningsInclude": [
+      "hidden-content"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "description": "A quoted string that never closes does not match the grammar, so the Content-Type is malformed and the body is opaque.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS11bnRlcm1pbmF0ZWQtcXVvdGVAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9IndpbmRvd3MtMTI1MQ0KDQrP8Oji5fINCg=="
+  },
+  "expected": {
+    "messageId": "content-type-unterminated-quote@example.com",
+    "threadId": "content-type-unterminated-quote@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS11bnRlcm1pbmF0ZWQtcXVvdGVAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9IndpbmRvd3MtMTI1MQ0KDQrP8Oji5fINCg==",
+    "warningsInclude": [
+      "malformed-mime",
+      "opaque-body"
+    ]
+  }
+}

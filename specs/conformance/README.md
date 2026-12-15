@@ -52,8 +52,10 @@ Each file holds `cases`. A references case has `input` (raw `references`, `inRep
 `input.rawBase64` is the complete message, base64-encoded so the exact octets survive.
 `expected` lists `messageId`, `threadId`, `threadIdSource`, `rawFullEncoding`, `rawFull`
 where given, `metadataFrom` where given (the whole `metadata.from` value, an Address
-object or `null`), `metadataSubject` where given (`metadata.subject`), and
-`warningsInclude` (warnings `processing.warnings` MUST contain).
+object or `null`), `metadataSubject` where given (`metadata.subject`), `metadataDate` and
+`metadataTimestamp` where given (`metadata.date` and `metadata.timestamp`, `null` when the
+`Date` value is unparseable), `warningsInclude` (warnings `processing.warnings` MUST
+contain), and `warningsExclude` where given (warnings it MUST NOT contain).
 `charset-fallback` from a body part and `malformed-mime` from the MIME structure are
 Content producer checks (AECS1-C1); `malformed-mime` from a skipped header line is a Core
 producer check. A fixture can also list `textMustContain` (substrings
@@ -125,13 +127,47 @@ limit: the object is returned with identifiers from the header section.
 | [`html-hidden-raw-text-elements.json`](./messages/html-hidden-raw-text-elements.json) | `textarea`, `xmp` and `noframes` content runs to its own end tag |
 | [`html-hidden-plaintext.json`](./messages/html-hidden-plaintext.json) | `plaintext` content runs to the end |
 | [`html-hidden-table-cell.json`](./messages/html-hidden-table-cell.json) | An end tag does not close across a table cell |
-| [`html-hidden-scope-boundaries.json`](./messages/html-hidden-scope-boundaries.json) | Nor across `table`, `caption`, `object`, `marquee` or `template` |
+| [`html-hidden-scope-boundaries.json`](./messages/html-hidden-scope-boundaries.json) | Nor across `table`, `caption`, `object` or `marquee` |
 | [`html-hidden-body-end-tags.json`](./messages/html-hidden-body-end-tags.json) | `</body>` and `</html>` close nothing |
 | [`html-hidden-important-whitespace.json`](./messages/html-hidden-important-whitespace.json) | `display:none ! important` |
 | [`html-hidden-css-escapes.json`](./messages/html-hidden-css-escapes.json) | CSS escapes are decoded before matching |
 | [`html-hidden-never-rendered.json`](./messages/html-hidden-never-rendered.json) | Content a browser never renders is hidden content |
 | [`html-hidden-implied-end-tags.json`](./messages/html-hidden-implied-end-tags.json) | Visible text after hidden content is kept where the parser ends the element |
 | [`html-hidden-formatting-elements.json`](./messages/html-hidden-formatting-elements.json) | Hidden formatting elements are reopened and adopted as the parser does, a second form is ignored and a cell drops its formatting elements |
+| [`html-hidden-cut-noscript.json`](./messages/html-hidden-cut-noscript.json) | A `noscript` start tag in the head is a cut tag: it and everything after it are hidden |
+| [`html-hidden-cut-frameset.json`](./messages/html-hidden-cut-frameset.json) | A `frameset` start tag cuts; text before it stays |
+| [`html-hidden-cut-select.json`](./messages/html-hidden-cut-select.json) | A `select` start tag cuts, even inside a hidden element |
+| [`html-hidden-cut-svg-style.json`](./messages/html-hidden-cut-svg-style.json) | `svg` cuts, so its `style` cannot hide or reveal what follows |
+| [`html-hidden-cut-svg-title.json`](./messages/html-hidden-cut-svg-title.json) | `svg` cuts; its `title` is not an HTML title |
+| [`html-hidden-cut-svg-desc.json`](./messages/html-hidden-cut-svg-desc.json) | `svg` cuts inside a hidden element |
+| [`html-hidden-cut-math.json`](./messages/html-hidden-cut-math.json) | `math` cuts inside a hidden element |
+| [`html-hidden-cut-svg-textarea.json`](./messages/html-hidden-cut-svg-textarea.json) | `svg` cuts; a `textarea` inside it is not RCDATA |
+| [`html-hidden-cut-template-br.json`](./messages/html-hidden-cut-template-br.json) | `template` cuts, whatever it holds |
+| [`html-hidden-cut-template-body.json`](./messages/html-hidden-cut-template-body.json) | `template` cuts, whatever it holds |
+| [`html-hidden-cut-boundary.json`](./messages/html-hidden-cut-boundary.json) | Text before `<svg>` stays; `<svg>` inside a `textarea` is text and does not cut |
+| [`html-hidden-doctype-no-quirks.json`](./messages/html-hidden-doctype-no-quirks.json) | `<!DOCTYPE html>`: a table closes an open hidden `p` |
+| [`html-hidden-doctype-limited-quirks.json`](./messages/html-hidden-doctype-limited-quirks.json) | XHTML 1.0 Transitional: limited-quirks, the table closes the `p` |
+| [`html-hidden-doctype-quirks.json`](./messages/html-hidden-doctype-quirks.json) | HTML 4.0 Transitional: quirks, the table stays inside the hidden `p` |
+| [`html-hidden-nul.json`](./messages/html-hidden-nul.json) | U+0000 in body text is dropped; a hidden NUL alone gives no `hidden-content` |
+| [`html-hidden-form-end-tag.json`](./messages/html-hidden-form-end-tag.json) | `</form>` closes an open hidden `p` inside the form |
+| [`date-nbsp-no-message-id.json`](./messages/date-nbsp-no-message-id.json) | U+00A0 around `Date`: unparseable, `date-unparseable`, rule 4 |
+| [`charset-iso-2022-jp-index.json`](./messages/charset-iso-2022-jp-index.json) | ISO-2022-JP through the WHATWG jis0208 index (U+FF5E, U+2460) |
+| [`charset-euc-jp-index.json`](./messages/charset-euc-jp-index.json) | EUC-JP through the jis0208 index (U+FF5E, U+2460) |
+| [`charset-euc-kr-extension.json`](./messages/charset-euc-kr-extension.json) | EUC-KR extended syllable and U+20AC |
+| [`charset-big5-hkscs.json`](./messages/charset-big5-hkscs.json) | Big5 with an HKSCS character |
+| [`charset-gbk-index.json`](./messages/charset-gbk-index.json) | GBK A3A0 and A6D9 through the gb18030 decoder |
+| [`charset-label-ascii-whitespace.json`](./messages/charset-label-ascii-whitespace.json) | A charset label is trimmed of ASCII whitespace |
+| [`charset-label-non-ascii-space.json`](./messages/charset-label-non-ascii-space.json) | U+00A0 is not trimmed: unknown label, `charset-fallback` |
+| [`content-type-unquoted-non-ascii.json`](./messages/content-type-unquoted-non-ascii.json) | U+00A0 in an unquoted value: malformed, `opaque-body` |
+| [`content-type-missing-semicolon.json`](./messages/content-type-missing-semicolon.json) | A parameter without `;`: malformed, `opaque-body` |
+| [`content-type-grammar.json`](./messages/content-type-grammar.json) | Spaces around `/`, comments and a quoted `;` fit the grammar |
+| [`content-type-duplicate-charset.json`](./messages/content-type-duplicate-charset.json) | The first of two `charset` parameters counts |
+| [`content-type-empty.json`](./messages/content-type-empty.json) | An empty `Content-Type`: malformed, `opaque-body` |
+| [`content-type-unterminated-quote.json`](./messages/content-type-unterminated-quote.json) | An unclosed quoted string: malformed, `opaque-body` |
+| [`content-type-rfc2231-ignored.json`](./messages/content-type-rfc2231-ignored.json) | `charset*` is ignored |
+| [`base64-line-padding.json`](./messages/base64-line-padding.json) | Decoding stops at the first `=`: `malformed-mime` |
+| [`base64-text-after-padding.json`](./messages/base64-text-after-padding.json) | Text after the padding is not decoded: `malformed-mime` |
+| [`base64-ignored-characters.json`](./messages/base64-ignored-characters.json) | Spaces, tabs and line breaks are skipped without a warning |
 | [`unterminated-boundary.json`](./messages/unterminated-boundary.json) | Missing closing delimiter: object returned, `malformed-mime` |
 | [`deep-multipart.json`](./messages/deep-multipart.json) | Multipart nested 1000 deep |
 | [`oversized-part.json`](./messages/oversized-part.json) | One part with a 262,144-octet line |
@@ -165,6 +201,7 @@ be removed.
 | [`wrapped-attribution.json`](./content/wrapped-attribution.json) | Rule 2: attribution wrapped onto two lines is removed |
 | [`outlook-history.json`](./content/outlook-history.json) | Rule 2: unprefixed history from a `From:`/`Sent:` header block is removed |
 | [`outlook-web-divider.json`](./content/outlook-web-divider.json) | Rule 2: underscore divider directly above a header block starts history |
+| [`divider-above-original-message.json`](./content/divider-above-original-message.json) | Rule 2: a divider directly above an `Original Message` separator is history |
 | [`newsletter-divider.json`](./content/newsletter-divider.json) | Rule 4: a divider on its own is not a quote boundary |
 | [`forwarded-message.json`](./content/forwarded-message.json) | Rule 1: a header block under a forwarded-message marker is forwarded content |
 | [`all-quoted.json`](./content/all-quoted.json) | Rule 6: an all-quoted body falls back to `text` |
@@ -191,8 +228,12 @@ with the specification. For whole messages it reads the header section and a bod
 one text leaf or a `multipart/mixed` of leaves, and finds only the warnings it can determine
 from those; a fixture's `warningsInclude` lists each of those that applies and nothing it
 cannot find. Its HTML reading implements the parts of the WHATWG parsing algorithm that
-decide hiding, and its comments name what it leaves out; a conforming HTML parser gives the
-same result on every fixture. It uses only the Python standard library; the `schema/` checks run when
+decide hiding, and its comments name what it leaves out; a conforming HTML parser, with
+the cut-tag and DOCTYPE rules of §4.3.3 applied, gives the same result on every fixture. Its
+decoders follow the WHATWG Encoding Standard and read the index data in
+[`encoding/whatwg-indexes.json`](./encoding/whatwg-indexes.json), generated from the
+snapshot AECS-1 §8 names by
+[`encoding/generate_indexes.py`](./encoding/generate_indexes.py), which documents the format. It uses only the Python standard library; the `schema/` checks run when
 `jsonschema` is installed and are skipped otherwise. It fails when it finds no fixtures.
 
 ```bash

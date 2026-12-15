@@ -1,0 +1,18 @@
+{
+  "description": "A parameter without its semicolon does not match the Content-Type grammar, so the value is malformed and the body is opaque.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS1taXNzaW5nLXNlbWljb2xvbkBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbiBjaGFyc2V0PXdpbmRvd3MtMTI1MQ0KDQrP8Oji5fINCg=="
+  },
+  "expected": {
+    "messageId": "content-type-missing-semicolon@example.com",
+    "threadId": "content-type-missing-semicolon@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS1taXNzaW5nLXNlbWljb2xvbkBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbiBjaGFyc2V0PXdpbmRvd3MtMTI1MQ0KDQrP8Oji5fINCg==",
+    "warningsInclude": [
+      "malformed-mime",
+      "opaque-body"
+    ]
+  }
+}

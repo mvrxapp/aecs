@@ -1,0 +1,25 @@
+{
+  "description": "A NUL in body text is dropped, as the HTML tokenizer does, and a hidden element that holds only a NUL holds no hidden content, so hidden-content is not added.",
+  "specSection": "AECS-1 §4.3.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGh0bWwtaGlkZGVuLW51bEBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9odG1sOyBjaGFyc2V0PVVURi04DQoNCjxwPlZJUwBJQkxFPC9wPjxkaXYgaGlkZGVuPgA8L2Rpdj48cD5ORVhUPC9wPg=="
+  },
+  "expected": {
+    "messageId": "html-hidden-nul@example.com",
+    "threadId": "html-hidden-nul@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGh0bWwtaGlkZGVuLW51bEBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9odG1sOyBjaGFyc2V0PVVURi04DQoNCjxwPlZJUwBJQkxFPC9wPjxkaXYgaGlkZGVuPgA8L2Rpdj48cD5ORVhUPC9wPg==",
+    "textMustContain": [
+      "VISIBLE",
+      "NEXT"
+    ],
+    "textMustNotContain": [
+      "VIS\u0000IBLE"
+    ],
+    "warningsInclude": [],
+    "warningsExclude": [
+      "hidden-content"
+    ]
+  }
+}

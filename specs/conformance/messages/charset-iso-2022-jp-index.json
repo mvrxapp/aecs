@@ -1,0 +1,24 @@
+{
+  "description": "ISO-2022-JP decodes JIS X 0208 through the WHATWG jis0208 index: 0x2141 is U+FF5E (not U+301C) and the NEC row 13 pointer 0x2D21 is U+2460.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNoYXJzZXQtaXNvLTIwMjItanAtaW5kZXhAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9SVNPLTIwMjItSlANCg0KQRskQiFBLSEbKEJaDQo="
+  },
+  "expected": {
+    "messageId": "charset-iso-2022-jp-index@example.com",
+    "threadId": "charset-iso-2022-jp-index@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <charset-iso-2022-jp-index@example.com>\r\nContent-Type: text/plain; charset=ISO-2022-JP\r\n\r\nA\u001b$B!A-!\u001b(BZ\r\n",
+    "textMustContain": [
+      "A～①Z"
+    ],
+    "textMustNotContain": [
+      "〜"
+    ],
+    "warningsInclude": [],
+    "warningsExclude": [
+      "charset-fallback"
+    ]
+  }
+}

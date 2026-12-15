@@ -1,0 +1,23 @@
+{
+  "description": "A charset* parameter (RFC 2231) is a different parameter from charset and is ignored, so the body is read without a declared charset.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS1yZmMyMjMxLWlnbm9yZWRAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQqPXdpbmRvd3MtMTI1MScnDQoNCs/w6OLl8g0K"
+  },
+  "expected": {
+    "messageId": "content-type-rfc2231-ignored@example.com",
+    "threadId": "content-type-rfc2231-ignored@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS1yZmMyMjMxLWlnbm9yZWRAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQqPXdpbmRvd3MtMTI1MScnDQoNCs/w6OLl8g0K",
+    "textMustContain": [
+      "Ïðèâåò"
+    ],
+    "textMustNotContain": [
+      "Привет"
+    ],
+    "warningsInclude": [
+      "charset-fallback"
+    ]
+  }
+}
