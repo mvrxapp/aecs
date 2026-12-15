@@ -7,8 +7,9 @@ where this package disagrees with it, the specification is right. It is checked 
 
 It claims the **Core producer** and **Content producer** profiles (§10.1, §10.2), and its
 driver answers every op in [DRIVER.md](../../specs/conformance/DRIVER.md). It uses the
-Python standard library only (Python 3.11 or later), with the `email` package and
-`policy.default` for MIME. It is not packaged for PyPI.
+Python standard library only (Python 3.11 or later), with the `email` package for MIME
+(its `compat32` parser, which does not re-parse a header on every access). It is not
+packaged for PyPI.
 
 ## Use
 
@@ -29,10 +30,16 @@ email["processing"]["warnings"]
 ```
 
 `normalize(raw, *, received_at=None, for_ai_limit=8000, max_body_bytes=None)` takes the
-message octets and returns a `NormalizedEmail` as a `dict`. It never raises for malformed
-input: what it cannot determine is left `null`, and every fallback is listed in
-`processing.warnings`. If the email package itself fails, the object is built from a plain
-header scan and carries `malformed-mime` and `x_aecspy_internal-error`.
+message octets and returns a `NormalizedEmail` as a `dict`. What it cannot determine is left
+`null`, and every fallback is listed in `processing.warnings`. If the email package itself
+fails, the object is built from a plain header scan and carries `malformed-mime` and
+`x_aecspy_internal-error`. `max_body_bytes` counts body octets after the header section,
+which is always read whole.
+
+It raises `HeaderLimitError` in one case: the message's own header section is past its limits
+(see Known limits). §4.3.2 requires failing rather than deriving `messageId`, `threadId` or
+`metadata.date` from a truncated header section, so there is no object; the driver answers
+`{"error": ...}` as [DRIVER.md](../../specs/conformance/DRIVER.md) asks.
 
 The pieces are usable on their own: `thread_id`, `extract_ids`, `valid_message_id`,
 `parse_date`, `clean_text`, `derive_for_ai`, `remove_invisible` and `html_to_text`.
@@ -41,7 +48,9 @@ The pieces are usable on their own: `thread_id`, `extract_ids`, `valid_message_i
 |---|---|
 | `aecs/threads.py` | Message-ID validity, `References` extraction, `threadId` and its source, the fallback hash, synthetic IDs |
 | `aecs/dates.py` | The `Date` grammar and UTC instants |
-| `aecs/headers.py` | Header fields read from the octets, per-field charset, unfolding, comments and encoded words |
+| `aecs/headers.py` | Header fields read from the octets, header section limits, per-field charset, unfolding, comments and encoded words |
+| `aecs/addresses.py` | Address fields: entries, mailboxes, groups and display names |
+| `aecs/mimescan.py` | MIME part count, depth and part header limits, checked before the email package parses |
 | `aecs/content.py` | `clean`, `segments`, `forAI`, truncation and invisible characters |
 | `aecs/htmltext.py` | Text from HTML, with hidden content dropped |
 | `aecs/charsets.py` | Charset labels resolved as the WHATWG Encoding Standard does |
@@ -65,6 +74,14 @@ every `normalize` result the runner sees, is also checked against
 
 ## Known limits
 
+- Limits (§4.3.2), all checked in linear time before the email package parses anything:
+  - The message's own header section: 256 KiB and 2,000 fields. Past either, `normalize`
+    raises `HeaderLimitError` and no object is produced.
+  - MIME structure: 32 levels of nesting (multiparts and attached messages), 512 entities
+    below the message, and 16 KiB and 64 fields for each part header section. Content past a
+    limit is dropped from that part on, the open multiparts are closed, and the object
+    carries `body-truncated` (not `malformed-mime`). An attached message's own header section
+    has the message limits.
 - `security` holds only `sourceDigest`, a SHA-256 this producer computes over the octets of
   `rawFull`. Nothing is read from `Authentication-Results`, and no signature is verified.
 - The whole message is read into memory; there is no streaming interface.
@@ -87,6 +104,14 @@ choices, not requirements.
   first lines, then the middle of what remains (three quarters of the budget kept at the start).
 - Text made only of characters that must be removed (Unicode Tag characters) gives an empty
   `clean` with `processing.cleanFallback` set: the invisible-character rule wins.
+- In every address field, entries that are not mailboxes under §4.2 (no `@` with a character
+  on each side, or whitespace or a control character in the addr-spec) are skipped, not only
+  in `From`. Group syntax is flattened before that rule applies, so the first member of
+  `Team: a@example.com, b@example.com;` is a mailbox. A display name is given only for an
+  entry with `<...>`.
+- HTML ignores the self-closing flag on `<script/>`, `<style/>`, `<title/>`, `<template/>`
+  and `<head/>`, as browsers do, so the content after them is dropped. `<!-->` and `<!--->`
+  are empty comments.
 
 ## Licence
 

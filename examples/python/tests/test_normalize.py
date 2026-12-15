@@ -1,9 +1,14 @@
 import base64
 import hashlib
+import time
 import unittest
+from unittest import mock
 
 import support
-from aecs import normalize
+import driver
+from aecs import HeaderLimitError, fallback_thread_id, normalize
+from aecs.headers import MAX_HEADER_BYTES, MAX_HEADER_FIELDS
+from aecs.mimescan import MAX_PARTS
 
 CRLF = b"\r\n"
 
@@ -206,17 +211,31 @@ class Normalize(unittest.TestCase):
                 octets = raw if isinstance(raw, bytes) else (raw.encode() if isinstance(raw, str) else b"")
                 self.assertEqual(support.problems(email, octets), [])
 
-    def test_parser_failure_still_gives_a_best_effort_object(self):
+    def test_embedded_message_chain_is_cut_at_the_depth_limit(self):
+        # §4.3.2: nesting is bounded before parsing; dropped content is body-truncated, not
+        # malformed-mime, and the identifiers come from the whole header section.
         inner = b"Subject: x\r\n\r\nhi"
-        for _ in range(2000):  # deeper than the email package can recurse
+        for _ in range(2000):
             inner = b"Content-Type: message/rfc822\r\n\r\n" + inner
-        raw = (b"Message-ID: <chain@example.net>\r\nFrom: =?utf-8?q?R=C3=A9e?= <r@example.com>\r\n"
+        raw = (b"Message-ID: <chain@example.com>\r\nFrom: =?utf-8?q?R=C3=A9e?= <r@example.com>\r\n"
                b"Date: 1 Jan 2026 00:00 +0000\r\n" + inner)
         email = normalize(raw)
-        self.assertEqual(email["messageId"], "chain@example.net")
+        self.assertEqual(email["messageId"], "chain@example.com")
         self.assertEqual(email["metadata"]["from"], {"name": "Rée", "email": "r@example.com"})
         self.assertEqual(email["metadata"]["timestamp"], 1767225600)
+        self.assertIn("body-truncated", email["processing"]["warnings"])
+        self.assertNotIn("malformed-mime", email["processing"]["warnings"])
+        self.assertEqual(support.problems(email, raw), [])
+
+    def test_parser_failure_still_gives_a_best_effort_object(self):
+        raw = message("Message-ID: <fail@example.com>", "From: =?utf-8?q?R=C3=A9e?= <r@example.com>",
+                      "Date: 1 Jan 2026 00:00 +0000")
+        with mock.patch("aecs.normalize.BytesParser.parsebytes", side_effect=RecursionError):
+            email = normalize(raw)
+        self.assertEqual(email["messageId"], "fail@example.com")
+        self.assertEqual(email["metadata"]["from"], {"name": "Rée", "email": "r@example.com"})
         self.assertIn("malformed-mime", email["processing"]["warnings"])
+        self.assertIn("x_aecspy_internal-error", email["processing"]["warnings"])
         self.assertEqual(support.problems(email, raw), [])
 
     def test_adversarial_inputs_stay_fast(self):
@@ -234,11 +253,174 @@ class Normalize(unittest.TestCase):
             self.assertEqual(support.problems(email, raw), [])
 
     def test_deep_nesting(self):
+        # §4.3.2: past MAX_DEPTH the rest is dropped with body-truncated; the structure
+        # that is kept is well formed, so there is no malformed-mime.
         depth = 120
         head = b"".join(b"Content-Type: multipart/mixed; boundary=b%d\r\n\r\n--b%d\r\n" % (n, n) for n in range(depth))
-        email = normalize(b"Message-ID: <deep@example.net>\r\n" + head + b"Content-Type: text/plain\r\n\r\nhi\r\n")
-        self.assertEqual(email["messageId"], "deep@example.net")
-        self.assertEqual(support.problems(email), [])
+        tail = b"".join(b"\r\n--b%d--" % n for n in reversed(range(depth))) + b"\r\n"
+        raw = b"Message-ID: <deep@example.com>\r\n" + head + b"Content-Type: text/plain\r\n\r\nhi" + tail
+        email = normalize(raw)
+        self.assertEqual(email["messageId"], "deep@example.com")
+        self.assertIn("body-truncated", email["processing"]["warnings"])
+        self.assertNotIn("malformed-mime", email["processing"]["warnings"])
+        self.assertEqual(support.problems(email, raw), [])
+
+
+class Limits(unittest.TestCase):
+    """§4.3.2: header size, MIME depth and part count are bounded before the email package
+    parses anything, in linear time."""
+
+    def timed(self, raw, **options):
+        started = time.monotonic()
+        try:
+            result = normalize(raw, **options)
+        except HeaderLimitError as error:
+            result = error
+        return result, time.monotonic() - started
+
+    def test_large_content_type_finishes_quickly(self):
+        # 20,000 parameters in a 140 KB Content-Type: within the header limit, so it succeeds.
+        params = "".join(f";p{n:x}=1" for n in range(20000))
+        raw = message("From: a@example.com", "Message-ID: <ct@example.com>", f"Content-Type: text/plain{params}")
+        self.assertGreater(len(raw), 140_000)
+        email, seconds = self.timed(raw)
+        self.assertLess(seconds, 2)
+        self.assertEqual(email["messageId"], "ct@example.com")
+        self.assertEqual(email["content"]["text"], "Hello.\n")
+
+    def test_huge_to_field_fails_quickly(self):
+        # A 1.4 MB To field passes the header section limit: normalisation fails.
+        to = ", ".join(f"User {n} <u{n}@example.com>" for n in range(45000))
+        raw = message("From: a@example.com", "Message-ID: <to@example.com>", f"To: {to}")
+        self.assertGreater(len(raw), 1_400_000)
+        error, seconds = self.timed(raw)
+        self.assertLess(seconds, 2)
+        self.assertIsInstance(error, HeaderLimitError)
+
+    def test_header_section_limits_fail_rather_than_derive_identifiers(self):
+        big = message("Message-ID: <big@example.com>", "X-Pad: " + "a" * (MAX_HEADER_BYTES + 1))
+        many = message("Message-ID: <many@example.com>", *(f"X-{n}: y" for n in range(MAX_HEADER_FIELDS)))
+        no_body = b"Message-ID: <nb@example.com>\r\nX-Pad: " + b"a" * (MAX_HEADER_BYTES + 1)
+        for raw in (big, many, no_body):
+            with self.assertRaises(HeaderLimitError):
+                normalize(raw)
+        # Just inside both limits, the object is produced.
+        fits = message("Message-ID: <fits@example.com>", *(f"X-{n}: y" for n in range(MAX_HEADER_FIELDS - 1)))
+        self.assertEqual(normalize(fits)["messageId"], "fits@example.com")
+
+    def test_driver_reports_a_header_limit_as_an_error(self):
+        # specs/conformance/DRIVER.md: a driver that fails on a request answers {"error"}.
+        raw = message("Message-ID: <big@example.com>", "X-Pad: " + "a" * (MAX_HEADER_BYTES + 1))
+        response = driver.handle({"op": "normalize", "rawBase64": base64.b64encode(raw).decode()})
+        self.assertEqual(set(response), {"error"})
+
+    def test_max_body_bytes_never_cuts_the_header(self):
+        headers = ("From: Renée <r@example.com>", "Subject: " + "s" * 300, "Date: 1 Jan 2026 00:00 +0000",
+                   "Message-ID: <cut@example.com>")
+        raw = message(*headers, body=b"Body text " * 100)
+        whole = normalize(raw)
+        for limit in (0, 10, 50):
+            with self.subTest(limit):
+                email = normalize(raw, max_body_bytes=limit)
+                for key in ("messageId", "threadId"):
+                    self.assertEqual(email[key], whole[key])
+                self.assertEqual(email["metadata"], whole["metadata"])
+                self.assertIn("body-truncated", email["processing"]["warnings"])
+                self.assertEqual(len(email["content"]["text"]), limit)
+                self.assertEqual(email["content"]["rawFull"], whole["content"]["rawFull"])
+        self.assertNotIn("body-truncated", normalize(raw, max_body_bytes=len(raw))["processing"]["warnings"])
+
+    def test_max_body_bytes_inside_a_multipart(self):
+        body = (b"--X\r\nContent-Type: text/plain\r\n\r\nFirst part.\r\n"
+                b"--X\r\nContent-Type: text/plain\r\n\r\nSecond part.\r\n--X--\r\n")
+        raw = message("Message-ID: <mp@example.com>", "Content-Type: multipart/mixed; boundary=X", body=body)
+        email = normalize(raw, max_body_bytes=body.index(b"Second") + 3)
+        self.assertEqual(email["content"]["text"], "First part.\n\nSec")
+        self.assertIn("body-truncated", email["processing"]["warnings"])
+        self.assertNotIn("malformed-mime", email["processing"]["warnings"])
+
+    def test_part_count_limit(self):
+        part = b"--X\r\nContent-Type: text/plain\r\n\r\nhi\r\n"
+        raw = message("Message-ID: <parts@example.com>", "Content-Type: multipart/mixed; boundary=X",
+                      body=part * 100_000 + b"--X--\r\n")
+        email, seconds = self.timed(raw)
+        self.assertLess(seconds, 2)
+        self.assertTrue(email["content"]["text"] == "\n\n".join(["hi"] * MAX_PARTS))
+        self.assertIn("body-truncated", email["processing"]["warnings"])
+        self.assertNotIn("malformed-mime", email["processing"]["warnings"])
+
+    def test_part_count_includes_bare_cr_delimiters(self):
+        # The email package also ends lines at a bare CR, so the scan counts those parts too.
+        part = b"--X\rContent-Type: text/plain\r\rhi\r"
+        raw = message("Message-ID: <cr@example.com>", "Content-Type: multipart/mixed; boundary=X",
+                      body=part * 100_000 + b"--X--\r")
+        email, seconds = self.timed(raw)
+        self.assertLess(seconds, 2)
+        self.assertIn("body-truncated", email["processing"]["warnings"])
+
+    def test_part_header_limit_drops_the_part(self):
+        padding = "".join(f";p{n:x}=1" for n in range(8000))
+        body = (b"--X\r\nContent-Type: text/plain\r\n\r\nKept.\r\n"
+                b"--X\r\nContent-Type: application/octet-stream" + padding.encode() + b"\r\n\r\nx\r\n"
+                b"--X\r\nContent-Type: text/plain\r\n\r\nAfter.\r\n--X--\r\n")
+        raw = message("Message-ID: <ph@example.com>", "Content-Type: multipart/mixed; boundary=X", body=body)
+        email, seconds = self.timed(raw)
+        self.assertLess(seconds, 2)
+        self.assertEqual(email["content"]["text"], "Kept.")
+        self.assertEqual(email["attachments"], [])
+        self.assertIn("body-truncated", email["processing"]["warnings"])
+        self.assertNotIn("malformed-mime", email["processing"]["warnings"])
+
+    def test_duplicate_header_in_a_part_header(self):
+        # §4.2: a single-instance field repeated in a MIME part header; first one wins.
+        body = (b"--X\r\nContent-Type: text/plain\r\nContent-Type: text/html\r\n\r\n<b>Hi</b>\r\n--X--\r\n")
+        raw = message("Message-ID: <dup@example.com>", "Content-Type: multipart/mixed; boundary=X", body=body)
+        email = normalize(raw)
+        self.assertIn("duplicate-header", email["processing"]["warnings"])
+        self.assertEqual(email["content"]["text"], "<b>Hi</b>")
+        # The same field in an attached message's own header is not this message's.
+        body = (b"--X\r\nContent-Type: message/rfc822\r\n\r\nSubject: a\r\nSubject: b\r\n\r\nx\r\n--X--\r\n")
+        raw = message("Message-ID: <att@example.com>", "Content-Type: multipart/mixed; boundary=X", body=body)
+        self.assertNotIn("duplicate-header", normalize(raw)["processing"]["warnings"])
+
+
+class FromAddress(unittest.TestCase):
+    """§4.2: metadata.from is the first mailbox; entries that are not mailboxes are skipped,
+    and rule 4 of §5.3 uses its address, or the empty string when there is none."""
+
+    def email(self, value):
+        return normalize(message(f"From: {value}", "Subject: Notice", "Date: Mon, 29 Jun 2026 09:15:00 +0800"))
+
+    def test_no_mailbox(self):
+        expected = fallback_thread_id("", "Notice", "2026-06-29T01:15:00Z")
+        for value in ("MAILER-DAEMON", "Mailer <>", "<>", "a@", "@example.com", "Undisclosed senders:;",
+                      "<a b@example.com>", "(only a comment)"):
+            with self.subTest(value):
+                email = self.email(value)
+                self.assertIsNone(email["metadata"]["from"])
+                self.assertEqual(email["threadId"], expected)
+
+    def test_first_mailbox_wins(self):
+        cases = {
+            "a@example.com, B <b@example.com>": {"name": None, "email": "a@example.com"},
+            "A:;, b@example.com": {"name": None, "email": "b@example.com"},
+            "MAILER-DAEMON, Real <r@example.com>": {"name": "Real", "email": "r@example.com"},
+            "Mailer <>, x@example.com": {"name": None, "email": "x@example.com"},
+            '"Smith, J" <j@example.com>, k@example.com': {"name": "Smith, J", "email": "j@example.com"},
+            "(c,o) a@example.com (Ann)": {"name": None, "email": "a@example.com"},
+            "Team: a@example.com, b@example.com;": {"name": None, "email": "a@example.com"},
+        }
+        for value, wanted in cases.items():
+            with self.subTest(value):
+                email = self.email(value)
+                self.assertEqual(email["metadata"]["from"], wanted)
+                self.assertEqual(email["threadId"],
+                                 fallback_thread_id(wanted["email"], "Notice", "2026-06-29T01:15:00Z"))
+
+    def test_other_address_fields_skip_non_mailboxes(self):
+        email = normalize(message("From: a@example.com", "To: MAILER-DAEMON, Bo <b@example.com>, <>, c@",
+                                  "Message-ID: <to@example.com>"))
+        self.assertEqual(email["metadata"]["to"], [{"name": "Bo", "email": "b@example.com"}])
 
 
 if __name__ == "__main__":

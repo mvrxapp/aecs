@@ -15,7 +15,15 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from aecs import clean_text, derive_for_ai, extract_ids, normalize, parse_date, thread_id  # noqa: E402
+from aecs import (  # noqa: E402
+    HeaderLimitError,
+    clean_text,
+    derive_for_ai,
+    extract_ids,
+    normalize,
+    parse_date,
+    thread_id,
+)
 
 
 def _text(value):
@@ -43,7 +51,11 @@ def handle(request):
             octets = base64.b64decode(request.get("rawBase64") or "", validate=False)
         except (binascii.Error, ValueError) as error:
             return {"error": f"rawBase64 is not base64: {error}"}
-        return {"email": normalize(octets)}
+        try:
+            return {"email": normalize(octets)}
+        except HeaderLimitError as error:
+            # §4.3.2: no identifiers from a truncated header section, so the request fails.
+            return {"error": f"normalize failed: {error}"}
     if op == "clean":
         result = clean_text(_text(request.get("text")))
         if result.clean is None or not result.clean:

@@ -5,8 +5,10 @@ Standard library only. The public functions are re-exported here.
 
 __version__ = "0.1.0"
 
+from .addresses import address_list  # noqa: E402
 from .content import clean_text, derive_for_ai, remove_invisible  # noqa: E402
 from .dates import parse_date  # noqa: E402
+from .headers import HeaderLimitError  # noqa: E402
 from .htmltext import html_to_text  # noqa: E402
 from .normalize import SPEC_VERSION, normalize  # noqa: E402
 from .threads import (  # noqa: E402
@@ -18,7 +20,9 @@ from .threads import (  # noqa: E402
 )
 
 __all__ = [
+    "HeaderLimitError",
     "SPEC_VERSION",
+    "address_list",
     "clean_text",
     "derive_for_ai",
     "extract_ids",
