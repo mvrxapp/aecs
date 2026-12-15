@@ -1,9 +1,12 @@
 /**
  * A bounded MIME parser and the AECS-1 §4.3.2 body selection.
  *
- * Every limit below is a hard bound: hostile input (deep nesting, thousands of parts,
- * huge header blocks, missing boundaries) yields a best-effort tree and warnings, never an
- * exception or unbounded work. Work is linear in the input size times MAX_MIME_DEPTH.
+ * Every limit below is a hard bound. A top-level header section past MAX_HEADER_BYTES or
+ * MAX_HEADER_FIELDS is refused with a HeaderLimitError, because AECS-1 §4.3.2 forbids deriving
+ * messageId, threadId or metadata.date from a truncated header section. Past any other limit
+ * (deep nesting, thousands of parts, a huge part header) the parser stops, keeps what it read
+ * and adds `body-truncated`; malformed structure (missing boundaries) adds `malformed-mime`.
+ * Neither throws. Work is linear in the input size times MAX_MIME_DEPTH.
  */
 import { type Decoded, decodeBytes, decodeUtf8OrWindows1252 } from "./charsets.js";
 
@@ -11,13 +14,54 @@ import { type Decoded, decodeBytes, decodeUtf8OrWindows1252 } from "./charsets.j
 export const MAX_MIME_DEPTH = 32;
 /** Most MIME parts (leaves and containers) parsed in one message; the rest are ignored. */
 export const MAX_MIME_PARTS = 512;
-/** Largest header block, in octets, whose fields are read; fields beyond it are ignored. */
+/**
+ * Largest header block, in octets. A larger top-level header section is refused; in a MIME
+ * part header, fields beyond it are ignored.
+ */
 export const MAX_HEADER_BYTES = 256 * 1024;
-/** Most header fields read from one header block. */
+/** Most header fields in one header block, with the same consequences as MAX_HEADER_BYTES. */
 export const MAX_HEADER_FIELDS = 2_000;
 
-/** Non-registered warning added, with `malformed-mime`, when a limit above was reached. */
+/** Non-registered warning added, with `body-truncated`, when a body limit above was reached. */
 export const LIMIT_WARNING = "x_aecsts_limit-reached";
+
+/**
+ * Headers RFC 5322 or MIME allow only once. A second occurrence, in the message header or in
+ * a MIME part header, is ignored and adds `duplicate-header` (AECS-1 §4.2).
+ */
+export const SINGLE_INSTANCE_HEADERS = [
+  "from", "sender", "reply-to", "to", "cc", "bcc", "subject", "date", "message-id", "in-reply-to", "references",
+  "mime-version", "content-type", "content-transfer-encoding", "content-disposition",
+] as const;
+
+/**
+ * The top-level header section is larger than MAX_HEADER_BYTES or has more than
+ * MAX_HEADER_FIELDS fields. Normalisation fails rather than derive identifiers or a date from a
+ * truncated header section (AECS-1 §4.3.2).
+ */
+export class HeaderLimitError extends Error {
+  constructor(readonly limit: "header-bytes" | "header-fields") {
+    super(
+      limit === "header-bytes"
+        ? `header section exceeds ${MAX_HEADER_BYTES} octets; refusing to normalise a truncated header section`
+        : `header section exceeds ${MAX_HEADER_FIELDS} fields; refusing to normalise a truncated header section`,
+    );
+    this.name = "HeaderLimitError";
+  }
+}
+
+/** Add `duplicate-header` when a single-instance header occurs more than once in `headers`. */
+export function checkDuplicateHeaders(headers: HeaderField[], warnings: Warnings): void {
+  const seen = new Set<string>();
+  for (const { name } of headers) {
+    if (!(SINGLE_INSTANCE_HEADERS as readonly string[]).includes(name)) continue;
+    if (seen.has(name)) {
+      warnings.add("duplicate-header");
+      return;
+    }
+    seen.add(name);
+  }
+}
 
 export interface HeaderField {
   /** Lowercased field name. */
@@ -87,16 +131,27 @@ function unfold(value: string): string {
   return value.replace(/\r?\n(?=[ \t])/g, "");
 }
 
-/** Split a header block from its body. Returns the fields and where the body starts. */
+/**
+ * Split a header block from its body. Returns the fields and where the body starts.
+ *
+ * With `top`, the block is the message's own header section, and a block past
+ * MAX_HEADER_BYTES or MAX_HEADER_FIELDS throws HeaderLimitError. Otherwise (a MIME part
+ * header) the fields past the limit are ignored and `body-truncated` is added.
+ */
 export function parseHeaderBlock(
   bytes: Uint8Array,
   start: number,
   end: number,
   warnings: Warnings,
+  top = false,
 ): { headers: HeaderField[]; bodyStart: number } {
   const raw: Array<[number, number]> = []; // byte ranges of logical fields
   let bodyStart = end;
   let limited = false;
+  const limit = (kind: HeaderLimitError["limit"]) => {
+    if (top) throw new HeaderLimitError(kind);
+    limited = true;
+  };
   for (const [lineStart, lineEnd, next] of lines(bytes, start, end)) {
     if (lineEnd === lineStart) {
       bodyStart = next;
@@ -104,27 +159,30 @@ export function parseHeaderBlock(
     }
     if (lineStart === 0 && isMboxSeparator(bytes, lineStart, lineEnd)) continue;
     const first = bytes[lineStart]!;
-    if ((first === 0x20 || first === 0x09) && raw.length) {
-      raw[raw.length - 1]![1] = lineEnd;
-      continue;
-    }
-    if (!isFieldLine(bytes, lineStart, lineEnd)) {
+    const continuation = (first === 0x20 || first === 0x09) && raw.length > 0;
+    if (!continuation && !isFieldLine(bytes, lineStart, lineEnd)) {
       // A line that is neither a field nor a continuation ends the header block.
       warnings.add("malformed-mime");
       bodyStart = lineStart;
       break;
     }
-    if (lineStart - start > MAX_HEADER_BYTES || raw.length >= MAX_HEADER_FIELDS) limited = true;
+    // The bound covers every octet of the section, continuation lines included, so no single
+    // field (a long References, say) is ever cut short.
+    if (!limited && lineEnd - start > MAX_HEADER_BYTES) limit("header-bytes");
+    if (continuation) {
+      if (!limited) raw[raw.length - 1]![1] = lineEnd;
+      continue;
+    }
+    if (!limited && raw.length >= MAX_HEADER_FIELDS) limit("header-fields");
     if (!limited) raw.push([lineStart, lineEnd]);
   }
   if (limited) {
-    warnings.add("malformed-mime");
+    warnings.add("body-truncated");
     warnings.add(LIMIT_WARNING);
   }
   const headers: HeaderField[] = [];
   for (const [fieldStart, fieldEnd] of raw) {
-    const length = Math.min(fieldEnd - fieldStart, MAX_HEADER_BYTES);
-    const decoded = decodeUtf8OrWindows1252(bytes.subarray(fieldStart, fieldStart + length));
+    const decoded = decodeUtf8OrWindows1252(bytes.subarray(fieldStart, fieldEnd));
     if (decoded.fallback) warnings.add("charset-fallback");
     const colon = decoded.text.indexOf(":");
     headers.push({
@@ -391,7 +449,10 @@ export function decodedBody(part: MimePart): Uint8Array {
 
 // --- tree ---------------------------------------------------------------------------------
 
-/** Parse a whole message into a MIME tree. Never throws for byte input. */
+/**
+ * Parse a whole message into a MIME tree. Throws HeaderLimitError when the top-level header
+ * section is past a header limit; otherwise never throws for byte input.
+ */
 export function parseMime(bytes: Uint8Array, warnings: Warnings): MimePart {
   return parsePart(bytes, 0, bytes.length, 0, null, { parts: 0 }, warnings);
 }
@@ -406,7 +467,8 @@ function parsePart(
   warnings: Warnings,
 ): MimePart {
   budget.parts += 1;
-  const { headers, bodyStart } = parseHeaderBlock(bytes, start, end, warnings);
+  const { headers, bodyStart } = parseHeaderBlock(bytes, start, end, warnings, depth === 0 && parentType === null);
+  checkDuplicateHeaders(headers, warnings);
   const type = parseStructured(firstHeader(headers, "content-type"), warnings);
   let contentType = /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+$/.test(type.value) ? type.value : "";
   if (!contentType) {
@@ -433,21 +495,24 @@ function parsePart(
     return part;
   }
   if (depth >= MAX_MIME_DEPTH) {
+    // A body limit, not malformed structure: the nested content is kept as one opaque part.
     part.malformed = true;
-    warnings.add("malformed-mime");
+    warnings.add("body-truncated");
     warnings.add(LIMIT_WARNING);
     return part;
   }
   const ranges = splitMultipart(bytes, bodyStart, end, encoder.encode(boundary), warnings);
+  let truncated = false;
   for (const [childStart, childEnd] of ranges) {
     if (budget.parts >= MAX_MIME_PARTS) {
-      warnings.add("malformed-mime");
+      truncated = true;
+      warnings.add("body-truncated");
       warnings.add(LIMIT_WARNING);
       break;
     }
     part.children.push(parsePart(bytes, childStart, childEnd, depth + 1, contentType, budget, warnings));
   }
-  if (!part.children.length) {
+  if (!part.children.length && !truncated) {
     part.malformed = true;
     warnings.add("malformed-mime");
   }

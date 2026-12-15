@@ -3,7 +3,7 @@
 // The generator is seeded, so a failure reproduces; the seed and case number are in the message.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parse } from "../dist/index.js";
+import { HeaderLimitError, parse, removeInvisibleCharacters } from "../dist/index.js";
 
 const SEED = 0x5eed_aec5;
 const RANDOM_CASES = 600;
@@ -76,7 +76,11 @@ function checkInvariants(email, input) {
     assert.ok(email.processing.warnings.includes("opaque-body"));
   }
   for (const key of ["clean", "forAI"]) {
-    if (c[key]) assert.ok(!INVISIBLE.test(c[key]), `${key} keeps an invisible character`);
+    if (c[key]) {
+      assert.ok(!INVISIBLE.test(c[key]), `${key} keeps an invisible character`);
+      // AECS-1 §4.3.4: no stray Tag character or stacked variation selector survives.
+      assert.equal(removeInvisibleCharacters(c[key]), c[key], `${key} breaks the invisible-character rule`);
+    }
   }
   if (c.forAI !== null) assert.ok(Array.from(c.forAI).length <= FOR_AI_MAX, "forAI is within its limit");
   if (c.text && c.text.trim()) assert.ok(c.clean && c.clean.trim(), "a non-empty text never gives an empty clean");
@@ -142,7 +146,7 @@ const CHARSETS = ["utf-8", "UTF-8", "iso-8859-1", "windows-1252", "utf-7", "x-un
 const ENCODINGS = ["7bit", "8bit", "base64", "quoted-printable", "binary", "x-uuencode", "BASE64"];
 const TYPES = ["text/plain", "text/html", "text/calendar", "application/pdf", "image/png", "message/rfc822", "application/pkcs7-mime", "text/PLAIN", "bogus", ""];
 const MULTIPART = ["mixed", "alternative", "related", "signed", "encrypted", "digest", "report"];
-const NASTY = ["\u0000", "\r", "\n", "\r\n", "=0D=0A", "‮", "​", "\u{E0041}", "é", "€", "😀", "<", ">", '"', "(", ")", ";", ":", "@", "=?", "?=", "--", "\t", " "];
+const NASTY = ["\u0000", "\r", "\n", "\r\n", "=0D=0A", "‮", "​", "\u{E0041}", "\u{E007F}", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", "\uFE0F", "\uFE0F\uFE0E", "\u200D", "é", "€", "😀", "<", ">", '"', "(", ")", ";", ":", "@", "=?", "?=", "--", "\t", " "];
 
 function word(r) {
   let out = "";
@@ -303,8 +307,8 @@ test("adversarial shapes: deep nesting, many parts, huge parts and headers, NULs
     manyParts: `From: a@example.com\r\nContent-Type: multipart/mixed; boundary=p\r\n\r\n${"--p\r\n\r\nx\r\n".repeat(5_000)}--p--`,
     hugePart: `From: a@example.com\r\nContent-Type: multipart/mixed; boundary=h\r\n\r\n--h\r\nContent-Type: text/plain\r\n\r\n${"line of text > quoted\r\n".repeat(50_000)}`,
     hugeBase64: `From: a@example.com\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n${"QUJD".repeat(500_000)}`,
-    hugeHeader: `From: a@example.com\r\nSubject: ${"s".repeat(1_000_000)}\r\n\r\nbody`,
-    manyHeaders: `${"X-H: v\r\n".repeat(50_000)}From: a@example.com\r\n\r\nbody`,
+    hugePartHeader: `From: a@example.com\r\nContent-Type: multipart/mixed; boundary=q\r\n\r\n--q\r\nX-Big: ${"s".repeat(1_000_000)}\r\nContent-Type: text/plain\r\n\r\npart\r\n--q--`,
+    manyPartHeaders: `From: a@example.com\r\nContent-Type: multipart/mixed; boundary=q\r\n\r\n--q\r\n${"X-H: v\r\n".repeat(50_000)}\r\npart\r\n--q--`,
     unterminatedBoundaries: `From: a@example.com\r\nContent-Type: multipart/mixed; boundary=u\r\n\r\n--u\r\nContent-Type: multipart/alternative; boundary=v\r\n\r\n--v\r\nContent-Type: text/html\r\n\r\n<p>never closed`,
     noBoundary: "From: a@example.com\r\nContent-Type: multipart/mixed\r\n\r\nbody",
     nuls: "From: a\u0000@example.com\r\nSubject: a\u0000b\r\n\u0000: x\r\n\r\nbo\u0000dy\u0000",
@@ -316,13 +320,30 @@ test("adversarial shapes: deep nesting, many parts, huge parts and headers, NULs
     badCharsets: "From: a@example.com\r\nSubject: =?utf-7?q?+ADw-?= =?bogus?b?////?=\r\nContent-Type: text/plain; charset=\"replacement\"\r\n\r\n\xff\xfe",
     deepHtml: `From: a@example.com\r\nContent-Type: text/html\r\n\r\n${"<div>".repeat(50_000)}deep text`,
     unclosedComment: "From: a@example.com\r\nContent-Type: text/html\r\n\r\n<p>a</p><!-- never closed <p>secret",
-    longAddressList: `From: a@example.com\r\nTo: ${"\"x, y\" <x@example.com>, ".repeat(20_000)}\r\n\r\nx`,
+    longAddressList: `From: a@example.com\r\nTo: ${"\"x, y\" <x@example.com>, ".repeat(10_000)}\r\n\r\nx`,
     longLine: `From: a@example.com\r\n\r\n${"x".repeat(2_000_000)}`,
     quotedChain: `From: a@example.com\r\n\r\n${"> q\r\nanswer\r\n".repeat(20_000)}`,
   };
   for (const [name, raw] of Object.entries(cases)) {
     const started = performance.now();
     await check(typeof raw === "string" ? new TextEncoder().encode(raw) : raw, `adversarial ${name}`);
+    assert.ok(performance.now() - started < 5_000, `adversarial ${name} took too long`);
+  }
+});
+
+// AECS-1 §4.3.2: a producer MUST fail rather than derive messageId, threadId or metadata.date
+// from a truncated header section. These top-level header sections are past a limit, so parse
+// rejects, quickly and deterministically, instead of returning an object.
+test("adversarial header sections past a limit are refused, never truncated", async () => {
+  const cases = {
+    hugeHeader: `From: a@example.com\r\nSubject: ${"s".repeat(1_000_000)}\r\n\r\nbody`,
+    manyHeaders: `${"X-H: v\r\n".repeat(50_000)}From: a@example.com\r\n\r\nbody`,
+    hugeAddressList: `From: a@example.com\r\nTo: ${"\"x, y\" <x@example.com>, ".repeat(20_000)}\r\n\r\nx`,
+    hugeFoldedReferences: `From: a@example.com\r\nReferences:${" <r@example.com>\r\n".repeat(20_000)}\r\nbody`,
+  };
+  for (const [name, raw] of Object.entries(cases)) {
+    const started = performance.now();
+    await assert.rejects(parse(raw), HeaderLimitError, `adversarial ${name}`);
     assert.ok(performance.now() - started < 5_000, `adversarial ${name} took too long`);
   }
 });
