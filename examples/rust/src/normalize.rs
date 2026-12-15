@@ -166,11 +166,12 @@ fn now_utc() -> String {
 }
 
 /// `rawFull` and `rawFullEncoding` (§4.3): the octets as a string when they are valid
-/// UTF-8, otherwise their base64 encoding. Never decoded with replacement characters.
+/// UTF-8 with no 0x00 octet, otherwise their base64 encoding. Never decoded with
+/// replacement characters.
 pub fn encode_raw_full(octets: &[u8]) -> (String, &'static str) {
     match std::str::from_utf8(octets) {
-        Ok(text) => (text.to_string(), "utf8"),
-        Err(_) => (
+        Ok(text) if !octets.contains(&0) => (text.to_string(), "utf8"),
+        _ => (
             base64::engine::general_purpose::STANDARD.encode(octets),
             "base64",
         ),
@@ -458,6 +459,7 @@ mod tests {
     fn raw_full_fidelity() {
         assert_eq!(encode_raw_full(b"a\r\nb"), ("a\r\nb".to_string(), "utf8"));
         assert_eq!(encode_raw_full(b"\xff"), ("/w==".to_string(), "base64"));
+        assert_eq!(encode_raw_full(b"a\0"), ("YQA=".to_string(), "base64"));
         let v = n("no headers at all, just words");
         assert_eq!(v["content"]["text"], "no headers at all, just words");
     }

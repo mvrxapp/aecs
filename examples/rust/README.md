@@ -64,10 +64,13 @@ node conformance/run.mjs -- examples/rust/target/release/aecs-driver
 With Python's `jsonschema` installed, the runner also checks every `normalize` result
 against the JSON Schema.
 
-The robustness tests feed random bytes and mutated messages through `normalize`, the date
-parser, cleaning and the HTML renderer, checking the invariants AECS-1 states (octet-faithful
-`rawFull`, a non-empty `clean` for a non-empty body, `segments` that rebuild `clean`, `forAI`
-within its limit). They are seeded and deterministic. Run them longer with
+The robustness tests feed random bytes, mutated messages and adversarially built ones (deep
+nesting, parts over a megabyte, unterminated boundaries, unknown charsets, encoded CRLF in
+headers, NULs, duplicate and missing headers) through `normalize`, the date parser, cleaning
+and the HTML renderer. Nothing may panic, a second run must give the same output, and the
+invariants AECS-1 states must hold (octet-faithful `rawFull`, a valid or synthetic
+`messageId`, a non-empty `clean` for a non-empty body, `segments` that rebuild `clean`,
+`forAI` within its limit). They are seeded and deterministic. Run them longer with
 `AECS_FUZZ_ITERATIONS=200000 cargo test --release --test robustness`.
 
 ## Known limits
@@ -88,15 +91,9 @@ read more than one way. They are this crate's choices, not requirements.
 - **Fallback `clean` and invisible characters.** §4.3.1 rule 6 says `clean` must equal
   `text`; §4.3.4 says Tag characters must be removed from `clean`. The fallback here is
   `text` with invisible characters removed.
-- **Numeric zones.** §6.1 does not bound a numeric offset. Offsets with minutes above 59 or
-  hours above 23 are treated as a time out of range, so the value is unparseable.
-- **Years after conversion.** A local time inside years 1 to 9999 that falls outside them in
-  UTC is unparseable, because §6 cannot represent it.
 - **`multipart/alternative`.** When several alternatives qualify, the first is selected.
   Non-text leaves inside an unselected alternative (for example images in its
   `multipart/related`) are attachments.
-- **Message-ID with a comment.** §5.1 tests the whole header value, so
-  `<a@example.com> (comment)` is valid as written. No comments are removed before the test.
 - **`alternative-mismatch`.** "Differ materially" is a heuristic: five or more distinct
   words, and over a quarter of all distinct words, in only one alternative.
 - **Emoji tag sequences.** The base of a tag sequence is checked against a range table that

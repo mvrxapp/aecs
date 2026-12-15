@@ -15,7 +15,15 @@ pub struct ParsedDate {
 /// Parse a `Date` header value per §6.1. `None` means absent or unparseable.
 pub fn parse_date(value: &str) -> Option<ParsedDate> {
     let cleaned = remove_comments(&unfold(value));
-    let text = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Runs of spaces and tabs become one space; any other whitespace stays and fails the
+    // grammar below.
+    let mut text = String::with_capacity(cleaned.len());
+    for ch in cleaned.trim_matches([' ', '\t']).chars() {
+        let ch = if ch == '\t' { ' ' } else { ch };
+        if !(ch == ' ' && text.ends_with(' ')) {
+            text.push(ch);
+        }
+    }
     if text.is_empty() || !text.is_ascii() {
         return None;
     }
@@ -150,18 +158,18 @@ fn parse_rfc5322(s: &[u8]) -> Option<ParsedDate> {
     if c.spaces() == 0 {
         return None;
     }
-    let (hour, _) = c.digits(1, 2)?;
+    let (hour, _) = c.digits(2, 2)?;
     c.spaces();
     if !c.eat(b':') {
         return None;
     }
     c.spaces();
-    let (minute, _) = c.digits(1, 2)?;
+    let (minute, _) = c.digits(2, 2)?;
     c.spaces();
     let mut second = 0;
     if c.eat(b':') {
         c.spaces();
-        second = c.digits(1, 2)?.0;
+        second = c.digits(2, 2)?.0;
         c.spaces();
     }
     let offset = match c.peek()? {
@@ -190,8 +198,8 @@ fn parse_rfc5322(s: &[u8]) -> Option<ParsedDate> {
     build(year, month, day, hour, minute, second, offset)
 }
 
-/// ISO 8601 with a `Z` suffix or numeric offset, which §6.1 allows a producer to accept.
-/// Fractional seconds are dropped. A leap second is not accepted in this form.
+/// The §6.1 ISO 8601 form: `YYYY-MM-DDTHH:MM:SS`, an optional fraction, then `Z` or
+/// `±HH:MM`. The fraction is dropped and a seconds value of 60 is treated as 59.
 fn parse_iso(s: &[u8]) -> Option<ParsedDate> {
     let mut c = Cursor { s, pos: 0 };
     let (year, _) = c.digits(4, 4)?;
@@ -211,12 +219,12 @@ fn parse_iso(s: &[u8]) -> Option<ParsedDate> {
         return None;
     }
     let (minute, _) = c.digits(2, 2)?;
-    let mut second = 0;
-    if c.eat(b':') {
-        second = c.digits(2, 2)?.0;
-        if c.eat(b'.') {
-            c.digits(1, usize::MAX)?;
-        }
+    if !c.eat(b':') {
+        return None;
+    }
+    let (mut second, _) = c.digits(2, 2)?;
+    if c.eat(b'.') {
+        c.digits(1, usize::MAX)?;
     }
     let offset = match c.peek()? {
         b'Z' => {
@@ -225,14 +233,11 @@ fn parse_iso(s: &[u8]) -> Option<ParsedDate> {
         }
         sign @ (b'+' | b'-') => {
             c.pos += 1;
-            let (hh, mm) = if c.s.get(c.pos + 2) == Some(&b':') {
-                let (hh, _) = c.digits(2, 2)?;
-                c.eat(b':');
-                (hh, c.digits(2, 2)?.0)
-            } else {
-                let (hhmm, _) = c.digits(4, 4)?;
-                (hhmm / 100, hhmm % 100)
-            };
+            let (hh, _) = c.digits(2, 2)?;
+            if !c.eat(b':') {
+                return None;
+            }
+            let (mm, _) = c.digits(2, 2)?;
             let minutes = zone_minutes(hh, mm)?;
             if sign == b'-' {
                 -minutes
@@ -244,6 +249,9 @@ fn parse_iso(s: &[u8]) -> Option<ParsedDate> {
     };
     if !c.at_end() || !(1..=12).contains(&month) {
         return None;
+    }
+    if second == 60 {
+        second = 59;
     }
     build(year, month, day, hour, minute, second, offset)
 }
@@ -394,6 +402,11 @@ mod tests {
             "123 Jun 2026 14:32:00 +0000",
             "29 Jun 2026 14:32:00 +0000 extra",
             "２９ Jun 2026 14:32:00 +0000",
+            "29 Jun 2026 9:32:00 +0000",
+            "29 Jun 2026 14:3:00 +0000",
+            "29 Jun 2026 14:32:0 +0000",
+            "29\u{a0}Jun 2026 14:32:00 +0000",
+            "29 Jun 2026 14:32:00\r+0000",
         ] {
             assert_eq!(d(value), None, "{value:?}");
         }
@@ -410,11 +423,12 @@ mod tests {
             d("2026-06-29T18:00:00+08:00").unwrap().0,
             "2026-06-29T10:00:00Z"
         );
-        assert_eq!(
-            d("2026-06-29T18:00+0800").unwrap().0,
-            "2026-06-29T10:00:00Z"
-        );
-        assert_eq!(d("2026-06-29T10:00:60Z"), None);
+        assert_eq!(d("2026-06-29T10:00:60Z").unwrap().0, "2026-06-29T10:00:59Z");
+        assert_eq!(d("2026-06-29T18:00+08:00"), None);
+        assert_eq!(d("2026-06-29T18:00:00+0800"), None);
+        assert_eq!(d("2026-06-29T18:00:00+24:00"), None);
+        assert_eq!(d("2026-06-29t10:00:00z"), None);
+        assert_eq!(d("2026-06-29 10:00:00Z"), None);
         assert_eq!(d("2026-13-29T10:00:00Z"), None);
         assert_eq!(d("2026-06-29T10:00:00"), None);
     }

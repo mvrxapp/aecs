@@ -46,7 +46,7 @@ pub struct ThreadInput<'a> {
 pub fn strip_id(raw: &str) -> &str {
     let value = raw.trim();
     if value.len() >= 2 && value.starts_with('<') && value.ends_with('>') {
-        value[1..value.len() - 1].trim()
+        &value[1..value.len() - 1]
     } else {
         value
     }
@@ -54,11 +54,15 @@ pub fn strip_id(raw: &str) -> &str {
 
 /// The normalised value when `raw` is a valid Message-ID under §5.1, else `None`.
 ///
-/// Valid means: after trimming and stripping one pair of brackets, non-empty, exactly one
-/// `@`, and at least one character on each side. No stricter grammar is applied, because
-/// the §5.3 result must not depend on one.
+/// Valid means: after trimming and stripping one pair of brackets, non-empty, no
+/// whitespace and no control character, exactly one `@`, and at least one character on
+/// each side. No stricter grammar is applied, because the §5.3 result must not depend on
+/// one.
 pub fn valid_message_id(raw: Option<&str>) -> Option<&str> {
     let value = strip_id(raw?);
+    if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
     let mut parts = value.split('@');
     let left = parts.next()?;
     let right = parts.next()?;
@@ -125,7 +129,7 @@ pub fn remove_comments(value: &str) -> String {
 
 /// Extract Message-IDs from a `References` or `In-Reply-To` value (§5.2): every
 /// `<...>` run without `<`, `>` or whitespace inside, or, when there is none, the
-/// pieces between whitespace and commas.
+/// pieces between whitespace and commas that contain neither `<` nor `>`.
 pub fn extract_ids(value: Option<&str>) -> Vec<String> {
     let Some(value) = value else {
         return Vec::new();
@@ -151,7 +155,7 @@ pub fn extract_ids(value: Option<&str>) -> Vec<String> {
         return found;
     }
     text.split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|piece| !piece.is_empty())
+        .filter(|piece| !piece.is_empty() && !piece.contains(['<', '>']))
         .map(str::to_string)
         .collect()
 }
@@ -206,7 +210,11 @@ mod tests {
     #[test]
     fn validity_follows_section_5_1() {
         assert_eq!(valid_message_id(Some("  <a@b>  ")), Some("a@b"));
-        assert_eq!(valid_message_id(Some("< a@b >")), Some("a@b"));
+        assert_eq!(valid_message_id(Some("< a@b >")), None);
+        assert_eq!(valid_message_id(Some("<foo bar@b>")), None);
+        assert_eq!(valid_message_id(Some("<a\u{1}@b>")), None);
+        assert_eq!(valid_message_id(Some("<a\0b@c>")), None);
+        assert_eq!(valid_message_id(Some("<p1@x> (comment)")), None);
         assert_eq!(valid_message_id(Some("no-at-sign")), None);
         assert_eq!(valid_message_id(Some("two@@ats.com")), None);
         assert_eq!(valid_message_id(Some("@b")), None);
@@ -224,7 +232,8 @@ mod tests {
         assert_eq!(extract_ids(Some("<a@x>\r\n\t<b@x>")), vec!["a@x", "b@x"]);
         assert_eq!(extract_ids(Some("a@x, b@x")), vec!["a@x", "b@x"]);
         assert_eq!(extract_ids(Some("garbage, <v@x>")), vec!["v@x"]);
-        assert_eq!(extract_ids(Some("<a b@x>")), vec!["<a", "b@x>"]);
+        assert!(extract_ids(Some("<a b@x>")).is_empty());
+        assert_eq!(extract_ids(Some("a@x (unclosed <b@x>")), vec!["a@x"]);
         assert_eq!(extract_ids(Some("<<a@x>")), vec!["a@x"]);
         assert!(extract_ids(Some("   ")).is_empty());
         assert!(extract_ids(None).is_empty());
