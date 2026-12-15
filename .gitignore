@@ -3,3 +3,5 @@ dist
 *.env
 .DS_Store
 examples/rust/target
+# Build copies of specs/ shipped inside the TypeScript example package.
+examples/typescript/specs

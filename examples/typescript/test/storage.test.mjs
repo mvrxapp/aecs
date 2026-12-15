@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { parse } from "../dist/index.js";
-import { sha256Hex, toRows } from "../examples/storage/to-rows.mjs";
+import { sha256Hex, toRows } from "../../storage/to-rows.mjs";
 
 // node:sqlite ships with Node 22.5+. On older Node the SQL tests skip; the docs check still runs.
 const { DatabaseSync } = await import("node:sqlite").catch(() => ({ DatabaseSync: null }));
@@ -12,7 +12,7 @@ const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
 async function loadQueries() {
   const queries = {};
-  for (const block of (await read("../examples/storage/sqlite-queries.sql")).split(/^-- name: /m).slice(1)) {
+  for (const block of (await read("../../storage/sqlite-queries.sql")).split(/^-- name: /m).slice(1)) {
     const [name, ...rest] = block.split("\n");
     queries[name.trim()] = rest.filter((line) => !line.startsWith("--")).join("\n").trim();
   }
@@ -69,7 +69,7 @@ const thread = [
 
 async function setup() {
   const db = new DatabaseSync(":memory:");
-  db.exec(await read("../examples/storage/sqlite.sql"));
+  db.exec(await read("../../storage/sqlite.sql"));
   const q = await loadQueries();
   const store = async (raw) => {
     const email = await parse(raw);
@@ -171,11 +171,11 @@ sqliteTest("storage example: read queries use indexes, never a full scan of aecs
 
 test("storage docs embed the example files verbatim", async () => {
   const pairs = [
-    ["../docs/src/content/docs/storage/sqlite.md", "../examples/storage/sqlite.sql"],
-    ["../docs/src/content/docs/storage/cloudflare.md", "../examples/storage/sqlite.sql"],
-    ["../docs/src/content/docs/storage/postgresql.md", "../examples/storage/postgresql.sql"],
-    ["../docs/src/content/docs/storage/mysql.md", "../examples/storage/mysql.sql"],
-    ["../docs/src/content/docs/storage/mongodb.md", "../examples/storage/mongodb.js"],
+    ["../../../docs/src/content/docs/storage/sqlite.md", "../../storage/sqlite.sql"],
+    ["../../../docs/src/content/docs/storage/cloudflare.md", "../../storage/sqlite.sql"],
+    ["../../../docs/src/content/docs/storage/postgresql.md", "../../storage/postgresql.sql"],
+    ["../../../docs/src/content/docs/storage/mysql.md", "../../storage/mysql.sql"],
+    ["../../../docs/src/content/docs/storage/mongodb.md", "../../storage/mongodb.js"],
   ];
   for (const [doc, file] of pairs) {
     assert.ok((await read(doc)).includes((await read(file)).trim()), `${doc} is out of date with ${file}`);

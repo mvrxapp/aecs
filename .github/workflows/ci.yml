@@ -20,6 +20,15 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      # The conformance runner validates normalize output against the JSON Schema when
+      # jsonschema is installed.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install jsonschema==4.26.0
+
+      # Root workspace: the TypeScript example in examples/typescript. Its tests include
+      # the conformance runner (conformance/run.mjs) through conformance/drivers/typescript.mjs.
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm build

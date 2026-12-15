@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 test("the example implementation passes the AECS-1 conformance fixtures through its driver", () => {
-  const root = fileURLToPath(new URL("..", import.meta.url));
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
   const result = spawnSync(
     process.execPath,
     ["conformance/run.mjs", "--", process.execPath, "conformance/drivers/typescript.mjs"],

@@ -6,7 +6,9 @@ settings:
 
 importers:
 
-  .:
+  .: {}
+
+  examples/typescript:
     dependencies:
       postal-mime:
         specifier: ^2.0.0

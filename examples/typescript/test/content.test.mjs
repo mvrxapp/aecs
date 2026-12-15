@@ -17,7 +17,7 @@ function message(bodyLines) {
 }
 
 test("AECS-1 §4.3.1 content-preservation fixtures hold for clean and forAI", async () => {
-  const dir = new URL("../specs/conformance/content/", import.meta.url);
+  const dir = new URL("../../../specs/conformance/content/", import.meta.url);
   const names = (await readdir(dir)).filter((name) => name.endsWith(".json"));
   assert.ok(names.length >= 10);
   for (const name of names) {

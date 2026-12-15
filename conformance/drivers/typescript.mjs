@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Conformance driver for the example TypeScript implementation (@mvrx/aecs).
-// Protocol: specs/conformance/DRIVER.md. Build first: pnpm build.
+// Protocol: specs/conformance/DRIVER.md. Build first: pnpm build (at the repository root).
 import { createInterface } from "node:readline";
 import {
   deriveForAI,
@@ -12,7 +12,7 @@ import {
   resolveThreadIdWithSource,
   stripQuotedChains,
   stripSignature,
-} from "../../dist/index.js";
+} from "../../examples/typescript/dist/index.js";
 
 async function handle(request) {
   switch (request.op) {
