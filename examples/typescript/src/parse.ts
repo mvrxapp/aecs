@@ -1,25 +1,25 @@
-import PostalMime, {
-  type Address as PostalAddress,
-  type Attachment as PostalAttachment,
-  type Email as PostalEmail,
-} from "postal-mime";
+import { addressParser } from "postal-mime";
 import { buildAttachmentContext } from "./attachments.js";
+import { buildSegments, cleanBody, type CleanResult, deriveForAI, makeForAI, removeInvisibleCharacters } from "./content.js";
+import { renderHtml } from "./html.js";
 import {
-  deriveForAI,
-  htmlToText,
-  makeForAI,
-  normalizeText,
-  removeInvisibleCharacters,
-  stripQuotedChains,
-  stripSignature,
-} from "./content.js";
+  type MimePart,
+  Warnings,
+  decodeEncodedWords,
+  decodedBody,
+  filenameOf,
+  firstHeader,
+  parseHeaderBlock,
+  parseMime,
+  selectBody,
+} from "./mime.js";
 import {
   extractMessageIds,
   generatedMessageId,
   normalizeDate,
-  normalizeMessageId,
   resolveThreadIdWithSource,
   toIsoUtcSeconds,
+  validMessageId,
 } from "./threading.js";
 import type {
   Address,
@@ -40,95 +40,44 @@ export type EmailSource =
   | ReadableStream<Uint8Array>
   | { raw: ReadableStream<Uint8Array> };
 
-const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
+/** processing.producer for objects this package produces. Kept in step with package.json. */
+export const PRODUCER = { name: "@mvrx/aecs", version: "0.3.0" } as const;
 
+const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
+/** Non-registered warning: an internal error was caught and a minimal object returned. */
+const INTERNAL_ERROR = "x_aecsts_internal-error";
+
+const SINGLE_HEADERS = [
+  "from", "sender", "reply-to", "to", "cc", "bcc", "subject", "date", "message-id", "in-reply-to", "references",
+];
+
+/**
+ * Normalise one RFC 5322 message into a NormalizedEmail (AECS-1 §3, §4).
+ *
+ * Malformed or hostile input never throws: what cannot be determined is left null and each
+ * fallback is recorded in processing.warnings. Only a stream longer than maxBodyBytes, or a
+ * failing user callback (cleaner, threadIdResolver), rejects.
+ */
 export async function parse(source: EmailSource, options: ParseOptions = {}): Promise<ParsedEmail> {
   const raw = await sourceToBytes(source, options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES);
-  const { rawFull, rawFullEncoding } = encodeRawFull(raw);
-  const parsed = await PostalMime.parse(raw, { attachmentEncoding: "arraybuffer" });
-  const warnings: string[] = [];
-  const header = firstHeaders(parsed, warnings);
-  const date = normalizeDate(header("date"));
-  if (header("date") && date.date === null) warnings.push("date-unparseable");
-  const references = extractMessageIds(header("references"));
-  // §5.2: the stored value is the first extracted ID; threading tests the whole value.
-  const inReplyTo = extractMessageIds(header("in-reply-to"))[0] ?? null;
-  const ownMessageId = validOrNull(header("message-id"));
-  const messageId = ownMessageId ?? (await generatedMessageId(raw));
-  if (!ownMessageId) warnings.push("message-id-synthesized");
-  const rawHeaders: RawHeaders = {
-    messageId: ownMessageId,
-    inReplyTo: normalizeMessageId(header("in-reply-to")),
-    references,
-    from: firstAddress(parsed.from)?.email ?? null,
-    subject: parsed.subject ?? null,
-    date: date.date,
-  };
-  let threadId: string;
-  let threadIdSource: ThreadIdSource | undefined;
-  if (options.threadIdResolver) {
-    threadId = await options.threadIdResolver(rawHeaders);
-  } else {
-    ({ threadId, threadIdSource } = await resolveThreadIdWithSource(rawHeaders));
+  const warnings = new Warnings();
+  let built: Built;
+  try {
+    built = await build(raw, options, warnings);
+  } catch (error) {
+    if (error instanceof CallbackError) throw error.cause;
+    warnings.add("malformed-mime");
+    warnings.add(INTERNAL_ERROR);
+    built = await minimal(raw, options, warnings);
   }
+  const { email, lines } = built;
 
-  const text = parsed.text ? normalizeText(parsed.text) : parsed.html ? htmlToText(parsed.html) : null;
-  // AECS-1 §4.3: raw is the decoded body with quoted history still present.
-  const rawBody = parsed.text ?? text;
-  const cleaned = text ? await cleanText(text, options.cleaner) : null;
-  // AECS-1 §4.3.1: never turn a non-empty body into an empty clean view.
-  const cleanFallback = text !== null && text.trim() !== "" && !cleaned;
-  const clean = cleanFallback ? text : cleaned || null;
-  const forAIMaxChars = options.forAIMaxChars ?? 8_000;
-  const derived = deriveForAI(clean, forAIMaxChars);
-
-  const attachments = parsed.attachments.map((attachment, index) =>
-    toAttachment(attachment, `${messageId}:${index}`),
-  );
   const attachmentErrors: AttachmentError[] = [];
-
-  const email: NormalizedEmail = {
-    messageId,
-    threadId,
-    metadata: {
-      from: firstAddress(parsed.from) ?? { name: null, email: "" },
-      to: addressList(parsed.to),
-      cc: addressList(parsed.cc),
-      bcc: addressList(parsed.bcc),
-      subject: parsed.subject ?? null,
-      date: date.date,
-      timestamp: date.timestamp,
-    },
-    content: {
-      rawFull,
-      rawFullEncoding,
-      raw: rawBody,
-      html: parsed.html ?? null,
-      text,
-      clean,
-      forAI: derived.forAI,
-    },
-    thread: {
-      position: null,
-      inReplyTo,
-      references,
-      ...(threadIdSource ? { threadIdSource } : {}),
-    },
-    attachments,
-    processing: {
-      processedAt: toIsoUtcSeconds(new Date()),
-      specVersion: options.specVersion ?? "1.2",
-      ...(cleanFallback ? { cleanFallback } : {}),
-      ...(derived.truncated ? { forAITruncated: true } : {}),
-      warnings,
-      x_attachmentErrors: attachmentErrors,
-    },
-  };
-
+  email.processing.x_attachmentErrors = attachmentErrors;
   if (options.onAttachment) {
-    for (const attachment of attachments) {
+    for (const attachment of email.attachments) {
       try {
-        await options.onAttachment(attachment, { messageId });
+        await options.onAttachment(attachment, { messageId: email.messageId });
       } catch (error) {
         attachmentErrors.push({
           filename: attachment.filename,
@@ -143,7 +92,7 @@ export async function parse(source: EmailSource, options: ParseOptions = {}): Pr
     enumerable: false,
     value: (forAIOptions: ForAIOptions = {}) => {
       const merged = { ...options, ...forAIOptions };
-      let out = makeForAI(email.content.clean, email, merged) ?? "";
+      let out = makeForAI(email.content.clean, email, merged, lines) ?? "";
       if (options.attachmentsInForAI) {
         const attachmentContext = buildAttachmentContext(email.attachments, options.attachmentsForAIOptions);
         if (attachmentContext) out = out ? `${out}\n\n${attachmentContext}` : attachmentContext;
@@ -155,12 +104,376 @@ export async function parse(source: EmailSource, options: ParseOptions = {}): Pr
   return email as ParsedEmail;
 }
 
-async function cleanText(
-  rawBody: string,
-  cleaner?: (text: string) => string | Promise<string>,
-): Promise<string> {
-  const cleaned = cleaner ? await cleaner(rawBody) : stripSignature(stripQuotedChains(rawBody));
-  return removeInvisibleCharacters(normalizeText(cleaned));
+interface Built {
+  email: NormalizedEmail;
+  lines: CleanResult["lines"];
+}
+
+/** Wraps an error thrown by a user callback, so it is rethrown rather than absorbed. */
+class CallbackError extends Error {
+  constructor(readonly cause: unknown) {
+    super("callback failed");
+  }
+}
+
+async function build(raw: Uint8Array, options: ParseOptions, warnings: Warnings): Promise<Built> {
+  const root = parseMime(raw, warnings);
+  const headers = root.headers;
+  for (const name of SINGLE_HEADERS) {
+    if (headers.filter((field) => field.name === name).length > 1) {
+      warnings.add("duplicate-header");
+      break;
+    }
+  }
+  const header = (name: string) => firstHeader(headers, name);
+
+  const ownMessageId = validMessageId(header("message-id"));
+  const messageId = ownMessageId ?? (await generatedMessageId(raw));
+  if (!ownMessageId) warnings.add("message-id-synthesized");
+  const date = normalizeDate(header("date"));
+  if (header("date") !== null && date.date === null) warnings.add("date-unparseable");
+
+  const from = addresses(header("from"))[0] ?? null;
+  const subject = decodedHeader(header("subject"), warnings);
+  const references = extractMessageIds(header("references"));
+  const inReplyToIds = extractMessageIds(header("in-reply-to"));
+  const { threadId, threadIdSource } = await threadIdFor(
+    {
+      messageId: header("message-id"),
+      // AECS-1 §5.2: threading tests the whole In-Reply-To value; the stored value is its first ID.
+      inReplyTo: header("in-reply-to"),
+      references,
+      from: from?.email ?? null,
+      subject,
+      date: date.date,
+    },
+    options,
+  );
+
+  const body = selectBody(root, warnings);
+  let text: string | null = null;
+  let rawBody: string | null = null;
+  let textSource: "text/plain" | "text/html" | null = null;
+  let hidden = false;
+  if (body.leaves.length) {
+    text = body.leaves
+      .map((leaf) => {
+        if (leaf.kind === "plain") return leaf.text;
+        const rendered = renderHtml(leaf.text);
+        hidden ||= rendered.hidden;
+        return rendered.text;
+      })
+      .join("\n\n");
+    rawBody = body.leaves.map((leaf) => leaf.raw).join("\n\n");
+    textSource = body.leaves.some((leaf) => leaf.kind === "html") ? "text/html" : "text/plain";
+  } else {
+    warnings.add("opaque-body");
+  }
+  const html = body.html ?? (textSource === "text/plain" ? body.alternativeHtml : null);
+  if (textSource === "text/plain" && body.alternativeHtml !== null) {
+    const alternative = renderHtml(body.alternativeHtml);
+    hidden ||= alternative.hidden;
+    if (mismatch(text ?? "", alternative.text)) warnings.add("alternative-mismatch");
+  } else if (textSource === "text/html" && body.alternativePlain !== null) {
+    if (mismatch(body.alternativePlain, text ?? "")) warnings.add("alternative-mismatch");
+  }
+  if (hidden) warnings.add("hidden-content");
+
+  const cleaned = await clean(text, options);
+  const derived = deriveForAI(cleaned.clean, options.forAIMaxChars ?? 8_000, cleaned.lines);
+
+  const attachments = body.attachments.map((part, index) => toAttachment(part, `${messageId}:${index}`, warnings));
+  const forward = cleaned.clean === null ? null : isForward(cleaned);
+  const { rawFull, rawFullEncoding } = encodeRawFull(raw);
+
+  const email: NormalizedEmail = {
+    messageId,
+    threadId,
+    metadata: {
+      from,
+      sender: addresses(header("sender"))[0] ?? null,
+      replyTo: addresses(header("reply-to")),
+      to: addresses(header("to")),
+      cc: addresses(header("cc")),
+      bcc: addresses(header("bcc")),
+      subject,
+      date: date.date,
+      timestamp: date.timestamp,
+      receivedAt: instant(options.receivedAt),
+      autoSubmitted: autoSubmitted(header("auto-submitted")),
+      listId: listId(decodedHeader(header("list-id"), warnings)),
+    },
+    content: {
+      rawFull,
+      rawFullEncoding,
+      raw: rawBody,
+      html,
+      text,
+      clean: cleaned.clean,
+      forAI: derived.forAI,
+      ...(cleaned.clean !== null && !cleaned.fallback && !options.cleaner ? { segments: buildSegments(cleaned.lines) } : {}),
+    },
+    thread: {
+      // AECS-1 §4.4: position needs the whole thread; EmailThread.from() sets it.
+      position: null,
+      inReplyTo: inReplyToIds[0] ?? null,
+      references,
+      ...(threadIdSource ? { threadIdSource } : {}),
+    },
+    attachments,
+    signals: {
+      isReply: inReplyToIds.length > 0 || references.length > 0,
+      ...(forward === null ? {} : { isForward: forward }),
+      hasListUnsubscribe: header("list-unsubscribe") !== null,
+    },
+    security: {
+      // A fact this producer computed itself, over exactly the octets of rawFull (AECS-1 §4.8).
+      sourceDigest: { alg: "sha-256", value: await sha256Hex(raw) },
+    },
+    processing: processing(options, warnings, {
+      textSource,
+      ...(cleaned.fallback ? { cleanFallback: true } : {}),
+      ...(derived.truncated ? { forAITruncated: true } : {}),
+    }),
+  };
+  return { email, lines: options.cleaner ? [] : cleaned.lines };
+}
+
+/** The smallest conformant object, from the top-level headers alone. */
+async function minimal(raw: Uint8Array, options: ParseOptions, warnings: Warnings): Promise<Built> {
+  let headers: ReturnType<typeof parseHeaderBlock>["headers"] = [];
+  try {
+    headers = parseHeaderBlock(raw, 0, raw.length, new Warnings()).headers;
+  } catch {
+    headers = [];
+  }
+  const header = (name: string) => firstHeader(headers, name);
+  const ownMessageId = validMessageId(header("message-id"));
+  const messageId = ownMessageId ?? (await generatedMessageId(raw));
+  if (!ownMessageId) warnings.add("message-id-synthesized");
+  const date = normalizeDate(header("date"));
+  if (header("date") !== null && date.date === null) warnings.add("date-unparseable");
+  let from: Address | null = null;
+  let subject: string | null = null;
+  try {
+    from = addresses(header("from"))[0] ?? null;
+    subject = decodedHeader(header("subject"), warnings);
+  } catch {
+    // Leave them null.
+  }
+  const references = extractMessageIds(header("references"));
+  const { threadId, threadIdSource } = await threadIdFor(
+    {
+      messageId: header("message-id"),
+      inReplyTo: header("in-reply-to"),
+      references,
+      from: from?.email ?? null,
+      subject,
+      date: date.date,
+    },
+    options,
+  );
+  const { rawFull, rawFullEncoding } = encodeRawFull(raw);
+  const email: NormalizedEmail = {
+    messageId,
+    threadId,
+    metadata: { from, to: [], cc: [], bcc: [], subject, date: date.date, timestamp: date.timestamp },
+    content: { rawFull, rawFullEncoding, raw: null, html: null, text: null, clean: null, forAI: null },
+    thread: {
+      position: null,
+      inReplyTo: extractMessageIds(header("in-reply-to"))[0] ?? null,
+      references,
+      ...(threadIdSource ? { threadIdSource } : {}),
+    },
+    attachments: [],
+    processing: processing(options, warnings, {}),
+  };
+  return { email, lines: [] };
+}
+
+async function threadIdFor(
+  headers: RawHeaders,
+  options: ParseOptions,
+): Promise<{ threadId: string; threadIdSource?: ThreadIdSource }> {
+  if (!options.threadIdResolver) return resolveThreadIdWithSource(headers);
+  try {
+    return { threadId: await options.threadIdResolver(headers) };
+  } catch (error) {
+    throw new CallbackError(error);
+  }
+}
+
+async function clean(text: string | null, options: ParseOptions): Promise<CleanResult> {
+  if (!options.cleaner || text === null) return cleanBody(text);
+  let cleaned: string;
+  try {
+    cleaned = await options.cleaner(text);
+  } catch (error) {
+    throw new CallbackError(error);
+  }
+  const value = removeInvisibleCharacters(cleaned.replace(/\r\n?/g, "\n")).trim();
+  // AECS-1 §4.3.1 rule 6: never turn a non-empty body into an empty clean view.
+  if (!value && text.trim()) return { clean: removeInvisibleCharacters(text), fallback: true, lines: [] };
+  return { clean: value, fallback: false, lines: [] };
+}
+
+function processing(
+  options: ParseOptions,
+  warnings: Warnings,
+  extra: Partial<NormalizedEmail["processing"]>,
+): NormalizedEmail["processing"] {
+  const producer = options.producer === undefined ? { ...PRODUCER } : options.producer;
+  return {
+    processedAt: toIsoUtcSeconds(new Date()),
+    specVersion: options.specVersion ?? "1.2",
+    ...(producer ? { producer } : {}),
+    ...extra,
+    warnings: warnings.list,
+  };
+}
+
+function isForward(cleaned: CleanResult): boolean {
+  if (cleaned.lines.some(([, kind]) => kind === "forwarded")) return true;
+  return (cleaned.clean ?? "")
+    .split("\n")
+    .some((line) => /^(?:[-_]{2,}\s*Forwarded message\s*[-_]{2,}|Begin forwarded message:)$/i.test(line.trim()));
+}
+
+// --- headers ------------------------------------------------------------------------------
+
+/** An unstructured header value with encoded words decoded and line breaks removed. */
+function decodedHeader(value: string | null, warnings: Warnings): string | null {
+  if (value === null) return null;
+  return decodeEncodedWords(value, warnings).replace(/[\r\n]+/g, "").trim();
+}
+
+/** Most mailboxes read from one address header. */
+export const MAX_ADDRESSES = 1_000;
+
+/**
+ * Mailboxes in an address header; groups are flattened, an empty group contributes nothing.
+ * The list is split here in one linear pass, and each mailbox is parsed on its own, so a
+ * header with thousands of entries costs linear time.
+ */
+function addresses(value: string | null): Address[] {
+  if (!value) return [];
+  const out: Address[] = [];
+  for (const chunk of splitAddressList(value)) {
+    for (const item of addressParser(chunk, { flatten: true })) {
+      // AECS-1 §4.2: the addr-spec as written. Only the fallback thread hash lowercases it.
+      const email = (item.address ?? "").replace(/[\r\n]+/g, "").trim();
+      if (!email) continue;
+      const name = (item.name ?? "").replace(/[\r\n]+/g, "").trim();
+      out.push({ name: name || null, email });
+      if (out.length >= MAX_ADDRESSES) return out;
+    }
+  }
+  return out;
+}
+
+/** Split an address list on top-level "," and ";", dropping group display names ("Team:"). */
+function splitAddressList(value: string): string[] {
+  const chunks: string[] = [];
+  let current = "";
+  let quoted = false;
+  let comment = 0;
+  let angle = false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]!;
+    if (quoted) {
+      current += ch;
+      if (ch === "\\" && i + 1 < value.length) current += value[++i];
+      else if (ch === '"') quoted = false;
+      continue;
+    }
+    if (comment) {
+      current += ch;
+      if (ch === "\\" && i + 1 < value.length) current += value[++i];
+      else if (ch === "(") comment++;
+      else if (ch === ")") comment--;
+      continue;
+    }
+    if (ch === '"') quoted = true;
+    else if (ch === "(") comment = 1;
+    else if (ch === "<") angle = true;
+    else if (ch === ">") angle = false;
+    else if (!angle && (ch === "," || ch === ";")) {
+      if (current.trim()) chunks.push(current);
+      current = "";
+      if (chunks.length >= MAX_ADDRESSES) return chunks;
+      continue;
+    } else if (!angle && ch === ":") {
+      current = ""; // a group's display name
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) chunks.push(current);
+  return chunks;
+}
+
+function autoSubmitted(value: string | null): string | null {
+  if (value === null) return null;
+  return value.split(";")[0]!.trim().toLowerCase() || null;
+}
+
+function listId(value: string | null): string | null {
+  const match = value === null ? null : /<([^<>]*)>/.exec(value);
+  return match ? match[1]!.trim() || null : null;
+}
+
+/** A transport receipt time as an AECS-1 §6 instant, or null. Never derived from Date. */
+function instant(value: ParseOptions["receivedAt"]): string | null {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : toIsoUtcSeconds(value);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    const date = new Date(Math.floor(value) * 1000);
+    return Number.isNaN(date.getTime()) ? null : toIsoUtcSeconds(date);
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)) return value;
+  return normalizeDate(value).date;
+}
+
+// --- body -----------------------------------------------------------------------------------
+
+function words(text: string): string[] {
+  return (text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).slice(0, 5_000);
+}
+
+/** True when two alternatives' visible words differ materially (AECS-1 §7.1). */
+function mismatch(plain: string, htmlText: string): boolean {
+  const a = words(plain);
+  const b = words(htmlText);
+  if (!a.length || !b.length) return Boolean(a.length) !== Boolean(b.length);
+  const counts = new Map<string, number>();
+  for (const word of a) counts.set(word, (counts.get(word) ?? 0) + 1);
+  let matches = 0;
+  for (const word of b) {
+    const left = counts.get(word) ?? 0;
+    if (left > 0) {
+      matches++;
+      counts.set(word, left - 1);
+    }
+  }
+  return (2 * matches) / (a.length + b.length) < 0.6;
+}
+
+function toAttachment(part: MimePart, id: string, warnings: Warnings): Attachment {
+  const container = part.contentType.startsWith("multipart/") || part.contentType.startsWith("message/");
+  // Containers are not transfer-decoded: their size is the body as received.
+  const bytes = container ? part.body : decodedBody(part);
+  const contentId = firstHeader(part.headers, "content-id");
+  let cid = contentId === null ? null : contentId.trim();
+  if (cid && cid.startsWith("<") && cid.endsWith(">")) cid = cid.slice(1, -1).trim();
+  return {
+    id,
+    filename: filenameOf(part, warnings),
+    contentType: part.contentType,
+    size: bytes.byteLength,
+    cid: cid || null,
+    content: async () => bytes,
+  };
 }
 
 /** UTF-8 octets as text, anything else as base64 (AECS-1 §4.3 rawFull fidelity). */
@@ -176,69 +489,12 @@ function encodeRawFull(raw: Uint8Array): { rawFull: string; rawFullEncoding: "ut
   }
 }
 
-const SINGLE_HEADERS = new Set([
-  "from", "sender", "reply-to", "to", "cc", "bcc", "subject", "date", "message-id", "in-reply-to", "references",
-]);
-
-/** First occurrence of each header; duplicates of single-instance headers are warned (AECS-1 §4.2). */
-function firstHeaders(parsed: PostalEmail, warnings: string[]): (name: string) => string | null {
-  const seen = new Map<string, string>();
-  let duplicate = false;
-  for (const { key, value } of parsed.headers) {
-    const name = key.toLowerCase();
-    if (seen.has(name)) {
-      if (SINGLE_HEADERS.has(name)) duplicate = true;
-      continue;
-    }
-    seen.set(name, value);
-  }
-  if (duplicate) warnings.push("duplicate-header");
-  return (name) => seen.get(name) ?? null;
+async function sha256Hex(input: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", input as Uint8Array<ArrayBuffer>);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function validOrNull(raw: string | null): string | null {
-  const ids = extractMessageIds(raw);
-  const id = ids.length === 1 ? normalizeMessageId(ids[0]) : null;
-  return id && /^[^@\s<>]+@[^@\s<>]+$/.test(id) ? id : null;
-}
-
-function firstAddress(input: PostalAddress | undefined): Address | null {
-  if (!input) return null;
-  if ("group" in input) return input.group?.[0] ? toAddress(input.group[0]) : null;
-  return toAddress(input);
-}
-
-function addressList(input: PostalEmail["to"]): Address[] {
-  return (input ?? []).flatMap((address) => {
-    if ("group" in address) return address.group?.map(toAddress) ?? [];
-    return [toAddress(address)];
-  });
-}
-
-function toAddress(input: { name?: string; address?: string }): Address {
-  return {
-    name: input.name?.trim() || null,
-    email: input.address?.trim().toLowerCase() ?? "",
-  };
-}
-
-function toAttachment(input: PostalAttachment, id: string): Attachment {
-  const bytes = attachmentBytes(input.content);
-  return {
-    id,
-    filename: input.filename ?? "",
-    contentType: input.mimeType,
-    size: bytes.byteLength,
-    cid: normalizeMessageId(input.contentId) ?? null,
-    content: async () => bytes,
-  };
-}
-
-function attachmentBytes(content: PostalAttachment["content"]): Uint8Array {
-  if (content instanceof Uint8Array) return content;
-  if (content instanceof ArrayBuffer) return new Uint8Array(content);
-  return new TextEncoder().encode(content);
-}
+// --- sources ----------------------------------------------------------------------------------
 
 async function sourceToBytes(source: EmailSource, maxBytes: number): Promise<Uint8Array> {
   if (typeof source === "string") return new TextEncoder().encode(source);
@@ -261,7 +517,10 @@ async function streamToBytes(stream: ReadableStream<Uint8Array>, maxBytes: numbe
     if (done) break;
     if (!value) continue;
     total += value.byteLength;
-    if (total > maxBytes) throw new Error(`email source exceeds maxBodyBytes (${maxBytes})`);
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error(`email source exceeds maxBodyBytes (${maxBytes})`);
+    }
     chunks.push(value);
   }
   const out = new Uint8Array(total);

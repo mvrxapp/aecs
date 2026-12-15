@@ -32,7 +32,7 @@ export class EmailThread {
     const out: Address[] = [];
     for (const message of this.messages) {
       for (const address of [
-        message.metadata.from,
+        ...(message.metadata.from ? [message.metadata.from] : []),
         ...message.metadata.to,
         ...message.metadata.cc,
         ...message.metadata.bcc,
@@ -62,9 +62,8 @@ export class EmailThread {
         wrapper: null,
       }) ?? "";
       if (!includeMetadata) return body;
-      const from = message.metadata.from.name
-        ? `${message.metadata.from.name} <${message.metadata.from.email}>`
-        : message.metadata.from.email;
+      const sender = message.metadata.from;
+      const from = !sender ? "unknown" : sender.name ? `${sender.name} <${sender.email}>` : sender.email;
       return `From: ${from}\nDate: ${message.metadata.date ?? "unknown"}\n\n${body}`;
     });
 

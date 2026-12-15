@@ -1,18 +1,28 @@
 import type { RawHeaders, ThreadIdSource } from "./types.js";
 
+/** Trim surrounding whitespace and strip one optional pair of enclosing angle brackets (AECS-1 §5.1). */
 export function normalizeMessageId(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  let value = raw.trim();
-  if (value.startsWith("<") && value.endsWith(">")) value = value.slice(1, -1).trim();
+  let value = unfoldHeader(raw).trim();
+  if (value.length >= 2 && value.startsWith("<") && value.endsWith(">")) value = value.slice(1, -1).trim();
   return value || null;
 }
 
-export function isValidMessageId(raw: string | null | undefined): raw is string {
+/**
+ * The normalised value when `raw` is a valid Message-ID under AECS-1 §5.1, otherwise null.
+ * Valid means: non-empty after normalising, with exactly one "@" and at least one character
+ * on each side. Deliberately the minimal test only: §5.1 forbids the threadId result
+ * depending on any stricter grammar, so whitespace or other characters are not checked.
+ */
+export function validMessageId(raw: string | null | undefined): string | null {
   const value = normalizeMessageId(raw);
-  if (!value) return false;
-  if (/[\s<>]/.test(value)) return false;
+  if (!value) return null;
   const at = value.indexOf("@");
-  return at > 0 && at === value.lastIndexOf("@") && at < value.length - 1;
+  return at > 0 && at === value.lastIndexOf("@") && at < value.length - 1 ? value : null;
+}
+
+export function isValidMessageId(raw: string | null | undefined): raw is string {
+  return validMessageId(raw) !== null;
 }
 
 /** Unfold a header value: a line break followed by whitespace is removed (RFC 5322 §2.2.3). */
@@ -63,18 +73,21 @@ export function parseReferences(raw: string | string[] | null | undefined): stri
   return values.flatMap(extractMessageIds);
 }
 
+/**
+ * threadId per AECS-1 §5.3. `references` holds IDs already extracted per §5.2;
+ * `inReplyTo` and `messageId` are whole header values, tested for validity as they stand.
+ */
 export async function resolveThreadIdWithSource(
   headers: RawHeaders,
 ): Promise<{ threadId: string; threadIdSource: ThreadIdSource }> {
-  const reference = headers.references.find((ref) => isValidMessageId(ref));
-  if (reference) return { threadId: normalizeMessageId(reference)!, threadIdSource: "references" };
-
-  const inReplyTo = normalizeMessageId(headers.inReplyTo);
-  if (isValidMessageId(inReplyTo)) return { threadId: inReplyTo, threadIdSource: "in-reply-to" };
-
-  const messageId = normalizeMessageId(headers.messageId);
-  if (isValidMessageId(messageId)) return { threadId: messageId, threadIdSource: "message-id" };
-
+  for (const reference of headers.references) {
+    const id = validMessageId(reference);
+    if (id) return { threadId: id, threadIdSource: "references" };
+  }
+  const inReplyTo = validMessageId(headers.inReplyTo);
+  if (inReplyTo) return { threadId: inReplyTo, threadIdSource: "in-reply-to" };
+  const messageId = validMessageId(headers.messageId);
+  if (messageId) return { threadId: messageId, threadIdSource: "message-id" };
   return { threadId: await fallbackThreadId(headers), threadIdSource: "fallback" };
 }
 

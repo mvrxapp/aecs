@@ -1,289 +1,449 @@
-import type { ForAIOptions, NormalizedEmail } from "./types.js";
+/**
+ * Cleanup, forAI and segments (AECS-1 §4.3.1, §4.3.3, §4.3.4, §4.3.5).
+ *
+ * Lines are classified once and carried as [text, kind] pairs, so `segments` and the
+ * truncation order of `forAI` come from what the cleaner decided, never from re-reading text
+ * a sender could have typed (an omission marker, for example).
+ */
+import { renderHtml } from "./html.js";
+import type { ForAIOptions, NormalizedEmail, Segment, SegmentKind } from "./types.js";
 
-export function htmlToText(html: string): string {
-  const withoutChrome = html
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ");
+export type LineKind = SegmentKind | "blank";
+export type Line = [text: string, kind: LineKind];
 
-  const withQuotedBlocks = withoutChrome.replace(
-    /<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi,
-    (_match, inner: string) => {
-      const quoted = htmlToText(inner)
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => `> ${line}`)
-        .join("\n");
-      return quoted ? `\n${quoted}\n` : "\n";
-    },
-  );
-
-  return decodeHtmlEntities(
-    withQuotedBlocks
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<li\b[^>]*>/gi, "\n")
-      .replace(
-        /<\/?(address|article|aside|div|footer|h[1-6]|header|hr|main|nav|ol|p|pre|section|table|tbody|td|tfoot|th|thead|tr|ul)\b[^>]*>/gi,
-        "\n",
-      )
-      .replace(/<[^>]+>/g, " "),
-  )
-    .replace(/[ \t\f\v]+/g, " ")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n[ \t]+/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-export function normalizeText(text: string): string {
-  const lines = text
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[ \t\f\v]+/g, " ").trimEnd());
-
-  while (lines.length && !lines[0]?.trim()) lines.shift();
-  while (lines.length && !lines.at(-1)?.trim()) lines.pop();
-
-  const out: string[] = [];
-  for (const line of lines) {
-    if (!line.trim() && !out.at(-1)?.trim()) continue;
-    out.push(line);
-  }
-  return out.join("\n").trim();
-}
-
-/** Quoted lines kept, per quoted block, as context for the authored line that follows (AECS-1 §4.3.1). */
+export const TRUNCATION_MARKER = "[truncated]";
+export const DEFAULT_FOR_AI_MAX_CHARS = 8_000;
+/** Quoted lines kept, per quoted block, as context for the authored line that follows (§4.3.1 rule 3). */
 const QUOTE_CONTEXT_LINES = 3;
-/** Largest trailing block, in non-empty lines, that signature rules may remove (AECS-1 §4.3.1). */
+/** Largest trailing block, in non-empty lines, that signature rules may remove (§4.3.1 rule 5). */
 const MAX_SIGNATURE_LINES = 10;
 const MAX_DISCLAIMER_LINES = 15;
 
-type LineKind = "authored" | "quoted" | "attribution" | "blank";
+// --- HTML (§4.3.3) --------------------------------------------------------------------
 
-/**
- * Remove quoted reply history while keeping every authored line (AECS-1 §4.3.1).
- *
- * - Unprefixed history (an "Original Message" separator, or a From:/Sent: header block,
- *   optionally under an underscore divider) is removed from its start to the end.
- * - Quoted (`>`) lines and attribution lines after the last authored line are removed.
- * - Authored lines below or between quotes (bottom-posted and inline replies) are kept,
- *   with up to QUOTE_CONTEXT_LINES of the quote directly above each one as context.
- * - A divider line on its own is never treated as the start of quoted history.
- */
-export function stripQuotedChains(text: string): string {
-  let lines = normalizeText(text).split("\n");
-  const history = lines.findIndex((_line, index) => isUnprefixedHistoryStart(lines, index));
-  if (history >= 0) lines = lines.slice(0, history);
-
-  const kinds = classifyLines(lines);
-  const lastAuthored = kinds.lastIndexOf("authored");
-  if (lastAuthored < 0) return "";
-
-  const out: string[] = [];
-  let quoted: string[] = [];
-  const flushQuoted = () => {
-    const kept = quoted.slice(-QUOTE_CONTEXT_LINES);
-    const omitted = quoted.length - kept.length;
-    if (omitted > 0) out.push(`> [${omitted} quoted line${omitted === 1 ? "" : "s"} omitted]`);
-    out.push(...kept);
-    quoted = [];
-  };
-
-  for (let i = 0; i <= lastAuthored; i++) {
-    const kind = kinds[i];
-    if (kind === "quoted") quoted.push(lines[i]);
-    else if (kind === "authored") {
-      flushQuoted();
-      out.push(lines[i]);
-    } else if (kind === "blank" && quoted.length === 0) out.push(lines[i]);
-  }
-  return normalizeText(out.join("\n"));
+/** Text rendering of an HTML body. Hidden and non-content elements are left out. */
+export function htmlToText(html: string): string {
+  return renderHtml(html).text;
 }
 
+// --- invisible characters (§4.3.4) --------------------------------------------------------
+
+const TAGS = /(\p{Extended_Pictographic}️?[\u{E0020}-\u{E007E}]+\u{E007F})|[\u{E0000}-\u{E007F}]/gu;
 /**
- * Remove a trailing signature block. Each rule only fires when the block it would remove
- * is short, so authored text after a lookalike line is kept (AECS-1 §4.3.1).
+ * C0 controls except tab and LF, DEL, C1 controls, the Unicode Bidi_Control characters
+ * (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) and the zero-width
+ * U+200B, U+2060 and U+FEFF.
  */
-export function stripSignature(text: string): string {
-  const normalized = normalizeText(text);
-  const lines = normalized.split("\n");
-  const tailSize = (from: number) => lines.slice(from).filter((line) => line.trim()).length;
-  const cutAt = (index: number, max: number) => index > 0 && tailSize(index) <= max;
-
-  const delimiter = lines.findIndex((line) => /^--\s*$/.test(line.trim()));
-  if (cutAt(delimiter, MAX_SIGNATURE_LINES + 1)) return normalizeText(lines.slice(0, delimiter).join("\n"));
-
-  const mobile = lines.findIndex((line) =>
-    /^Sent from my (iPhone|iPad|Android|Pixel|Samsung|mobile device)\b/i.test(line.trim()),
-  );
-  if (cutAt(mobile, 3)) return normalizeText(lines.slice(0, mobile).join("\n"));
-
-  const disclaimer = lines.findIndex(
-    (line, index) =>
-      index > 0 &&
-      /^(confidentiality notice|confidential:|this (email|message).*(confidential|intended only)|the information contained in this (email|message))/i.test(
-        line.trim(),
-      ),
-  );
-  if (cutAt(disclaimer, MAX_DISCLAIMER_LINES)) return normalizeText(lines.slice(0, disclaimer).join("\n"));
-
-  for (let i = Math.max(1, lines.length - 4); i < lines.length; i++) {
-    const line = lines[i]?.trim() ?? "";
-    const tail = lines.slice(i + 1).filter((candidate) => candidate.trim());
-    const tailText = tail.join(" ");
-    if (
-      /^(best|best regards|regards|kind regards|thanks|thank you|cheers|sincerely),?$/i.test(
-        line,
-      ) &&
-      tail.length <= 2 &&
-      tailText.length <= 80 &&
-      !tailText.includes("?")
-    ) {
-      return normalizeText(lines.slice(0, i).join("\n"));
-    }
-  }
-
-  return normalized;
-}
-
-const TRUNCATION_MARKER = "[truncated]";
+const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F؜​‎‏‪-‮⁠⁦-⁩﻿]/g;
 
 /**
- * Remove invisible characters that can hide instructions (AECS-1 §4.3.4): Unicode Tag
- * characters outside emoji tag sequences, bidirectional controls, U+200B, U+2060 and U+FEFF.
- * U+200C and U+200D are kept because scripts and emoji need them.
+ * Remove characters a human reader does not see (AECS-1 §4.3.4): Unicode Tag characters
+ * outside a well-formed emoji tag sequence, control characters other than tab and LF,
+ * bidirectional controls and zero-width characters. U+200C (ZWNJ) and U+200D (ZWJ) are
+ * kept because scripts and emoji need them.
  */
 export function removeInvisibleCharacters(value: string): string {
-  return value
-    .replace(/(\p{Extended_Pictographic}[\u{E0020}-\u{E007E}]+\u{E007F})|[\u{E0000}-\u{E007F}]/gu, (match, emojiTag) =>
-      emojiTag ? match : "",
-    )
-    .replace(/[\u202A-\u202E\u2066-\u2069\u200B\u2060\uFEFF]/g, "");
+  return value.replace(TAGS, (match, sequence: string | undefined) => (sequence ? match : "")).replace(INVISIBLE, "");
+}
+
+// --- line patterns (§4.3.1) ------------------------------------------------------------------
+
+const ATTRIBUTION = /^On\b[\s\S]+wrote:$/i;
+const ATTRIBUTION_START = /^On\b[\s\S]+$/i;
+const WROTE = /^[\s\S]*wrote:$/i;
+const ORIGINAL = /^-{2,}\s*Original Message\s*-{2,}$/i;
+const HEADER_FROM = /^From:\s+\S+/i;
+const HEADER_NEXT = /^(?:Sent|Date|To|Subject):\s+/i;
+const FORWARD_MARKER = /^(?:[-_]{2,}\s*Forwarded message\s*[-_]{2,}|Begin forwarded message:)$/i;
+const DIVIDER = /^[-_=*~#.+]{3,}$/;
+const MOBILE =
+  /^(?:Sent from my (?:iPhone|iPad|Android|Pixel|Samsung|Galaxy|BlackBerry|mobile(?: device)?|phone)|Sent from (?:Outlook|Mail|Yahoo Mail|Gmail) for \w+|Get Outlook for (?:iOS|Android))\b.*$/i;
+const DISCLAIMER =
+  /^(?:confidentiality notice|confidential:|this (?:e-?mail|message).*(?:confidential|intended only)|the information contained in this (?:e-?mail|message)).*$/i;
+const SALUTATION =
+  /^(?:best|best regards|best wishes|regards|kind regards|warm regards|thanks|thank you|many thanks|cheers|sincerely|yours sincerely|yours truly)[,.!]?$/i;
+
+function isAttribution(lines: string[], index: number): boolean {
+  const line = lines[index]!.trim();
+  if (ATTRIBUTION.test(line)) return true;
+  if (!ATTRIBUTION_START.test(line) || index + 1 >= lines.length) return false;
+  const following = lines[index + 1]!.trim();
+  const after = (lines[index + 2] ?? "").trim();
+  return WROTE.test(following) && following.length <= 80 && (after === "" || after.startsWith(">"));
+}
+
+/** A "From: …" line followed within five lines by Sent:/Date:/To:/Subject:. */
+function isHeaderBlock(lines: string[], index: number): boolean {
+  if (index < 0 || index >= lines.length || !HEADER_FROM.test(lines[index]!.trim())) return false;
+  return lines
+    .slice(index + 1, index + 6)
+    .map((line) => line.trim())
+    .some((line) => line && HEADER_NEXT.test(line));
+}
+
+function previousNonBlank(lines: string[], index: number): number {
+  for (let i = index - 1; i >= 0; i--) if (lines[i]!.trim()) return i;
+  return -1;
+}
+
+/** Index of the first line of unprefixed history, or lines.length. */
+function historyStart(lines: string[]): number {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!.trim();
+    if (ORIGINAL.test(line)) return withDivider(lines, index);
+    if (isHeaderBlock(lines, index)) {
+      const previous = previousNonBlank(lines, index);
+      if (previous >= 0 && FORWARD_MARKER.test(lines[previous]!.trim())) continue; // forwarded content is authored
+      return withDivider(lines, index);
+    }
+  }
+  return lines.length;
+}
+
+/** A divider line directly above a history marker belongs to the history (§4.3.1 rule 4 keeps a lone one). */
+function withDivider(lines: string[], index: number): number {
+  const previous = previousNonBlank(lines, index);
+  return previous >= 0 && DIVIDER.test(lines[previous]!.trim()) ? previous : index;
+}
+
+// --- clean (§4.3.1) ----------------------------------------------------------------------------
+
+/** Collapse blank runs, drop leading and trailing blanks and, by default, strip trailing whitespace. */
+function tidy(lines: Line[], trimEnd = true): Line[] {
+  const out: Line[] = [];
+  for (const [raw, kind] of lines) {
+    const text = trimEnd ? raw.trimEnd() : raw;
+    if (!text.trim()) {
+      if (!out.length || out.at(-1)![1] === "blank") continue;
+      out.push(["", "blank"]);
+    } else out.push([text, kind]);
+  }
+  while (out.length && out.at(-1)![1] === "blank") out.pop();
+  return out;
+}
+
+function stripQuoted(source: string[]): Line[] {
+  const lines = source.slice(0, historyStart(source));
+  let forwardedFrom = lines.findIndex((line) => FORWARD_MARKER.test(line.trim()));
+  if (forwardedFrom < 0) forwardedFrom = lines.length;
+
+  const kinds: Array<"blank" | "quoted" | "attribution" | "authored"> = [];
+  lines.forEach((raw, index) => {
+    const line = raw.trim();
+    if (!line) kinds.push("blank");
+    else if (line.startsWith(">")) kinds.push("quoted");
+    else if (isAttribution(lines, index) || (index > 0 && WROTE.test(line) && kinds[index - 1] === "attribution")) {
+      kinds.push("attribution");
+    } else kinds.push("authored");
+  });
+  const lastAuthored = kinds.lastIndexOf("authored");
+  if (lastAuthored < 0) return [];
+
+  // The forwarded-message marker line and every line after it are forwarded (§4.3.5).
+  const kindOf = (index: number, kind: LineKind): LineKind => (index >= forwardedFrom ? "forwarded" : kind);
+  const out: Line[] = [];
+  let run: number[] = [];
+  const flush = () => {
+    const quoted = run.filter((index) => kinds[index] === "quoted");
+    const dropped = new Set(quoted.length > QUOTE_CONTEXT_LINES ? quoted.slice(0, -QUOTE_CONTEXT_LINES) : []);
+    let marked = false;
+    for (const index of run) {
+      if (dropped.has(index)) {
+        if (!marked) {
+          const count = dropped.size;
+          out.push([`> [${count} quoted line${count === 1 ? "" : "s"} omitted]`, kindOf(index, "omission-marker")]);
+          marked = true;
+        }
+      } else if (kinds[index] === "quoted" || kinds[index] === "attribution") {
+        out.push([lines[index]!, kindOf(index, "quoted-context")]);
+      }
+    }
+    run = [];
+  };
+  for (let index = 0; index <= lastAuthored; index++) {
+    const kind = kinds[index];
+    if (kind === "quoted" || kind === "attribution") run.push(index);
+    else if (kind === "authored") {
+      flush();
+      out.push([lines[index]!, kindOf(index, "authored")]);
+    } else if (!run.length) out.push(["", "blank"]);
+  }
+  return out;
+}
+
+/** Index where a trailing signature block starts, or -1. Linear in the line count. */
+function signatureCut(lines: Line[]): number {
+  const count = lines.length;
+  let firstAuthored = lines.findIndex(([, kind]) => kind === "authored" || kind === "forwarded");
+  if (firstAuthored < 0) firstAuthored = count;
+  // A signature block is trailing: it holds no quoted context or omission marker.
+  let lastQuoted = -1;
+  lines.forEach(([, kind], index) => {
+    if (kind === "quoted-context" || kind === "omission-marker") lastQuoted = index;
+  });
+  const after = new Array<number>(count + 1).fill(0); // non-blank lines after each index
+  for (let index = count - 2; index >= 0; index--) after[index] = after[index + 1]! + (lines[index + 1]![1] !== "blank" ? 1 : 0);
+  const allowed = (index: number, limit: number) => index > firstAuthored && index > lastQuoted && after[index]! <= limit;
+
+  for (let index = 0; index < count; index++) {
+    const [text, kind] = lines[index]!;
+    if (kind === "blank" || !allowed(index, MAX_DISCLAIMER_LINES)) continue;
+    const stripped = text.trim();
+    if (stripped === "--") {
+      // The RFC 3676 delimiter is "-- "; a bare "--" is accepted only before a short block.
+      if (allowed(index, text.startsWith("-- ") ? MAX_SIGNATURE_LINES : 4)) return index;
+    } else if (MOBILE.test(stripped)) {
+      if (allowed(index, 0)) return index;
+    } else if (DISCLAIMER.test(stripped)) {
+      return index;
+    }
+  }
+  const nonBlank = lines.flatMap(([, kind], index) => (kind === "blank" ? [] : [index]));
+  for (const index of nonBlank.slice(-4)) {
+    if (!SALUTATION.test(lines[index]![0].trim())) continue;
+    const tail = lines
+      .slice(index + 1)
+      .filter(([, kind]) => kind !== "blank")
+      .map(([text]) => text.trim())
+      .join(" ");
+    if (allowed(index, 2) && tail.length <= 80 && !tail.includes("?")) return index;
+  }
+  return -1;
+}
+
+function stripSignatureLines(input: Line[]): Line[] {
+  let lines = input;
+  for (let round = 0; round < 4; round++) {
+    const cut = signatureCut(lines);
+    if (cut < 0) break;
+    lines = lines.slice(0, cut);
+    // Quoted context is kept only above an authored line (§4.3.1 rule 3).
+    while (lines.length && ["quoted-context", "omission-marker", "blank"].includes(lines.at(-1)![1])) lines.pop();
+  }
+  return lines;
+}
+
+export interface CleanResult {
+  clean: string | null;
+  /** True when cleanup would have emptied a non-empty body (§4.3.1 rule 6). */
+  fallback: boolean;
+  /** The classified lines of `clean`; empty when `fallback` is true. */
+  lines: Line[];
+}
+
+const toLines = (text: string): string[] => text.replace(/\r\n?/g, "\n").split("\n");
+const render = (lines: Line[]): string => lines.map(([text]) => text).join("\n");
+
+/** Derive `clean` from `text` under AECS-1 §4.3.1. Never throws for string input. */
+export function cleanBody(text: string | null): CleanResult {
+  if (text === null) return { clean: null, fallback: false, lines: [] };
+  const source = toLines(removeInvisibleCharacters(text.replace(/\r\n?/g, "\n")));
+  const lines = tidy(stripSignatureLines(tidy(stripQuoted(source), false)));
+  const clean = render(lines);
+  if (!clean.trim()) {
+    // Rule 6: clean equals text. The invisible-character rule of §4.3.4 still applies to clean.
+    if (text.trim()) return { clean: removeInvisibleCharacters(text.replace(/\r\n?/g, "\n")), fallback: true, lines: [] };
+    return { clean: "", fallback: false, lines: [] };
+  }
+  return { clean, fallback: false, lines };
 }
 
 /**
- * The stored forAI value: derived only from clean, with no wrapper or added material
- * (AECS-1 §4.3.4). Limits count Unicode code points.
+ * Normalise whitespace: LF line endings, runs of spaces and tabs collapsed, trailing
+ * whitespace removed, blank-line runs collapsed, leading and trailing blank lines removed.
  */
-export function deriveForAI(
-  clean: string | null,
-  maxChars = 8_000,
-): { forAI: string | null; truncated: boolean } {
-  if (clean === null) return { forAI: null, truncated: false };
-  const out = removeInvisibleCharacters(clean)
-    .replace(/\[?\b(cid|data):[^\s)\]]+\]?/gi, "")
-    .replace(/^[-_]{2,}\s*Forwarded message\s*[-_]{2,}$/gim, "[Forwarded message]")
-    .replace(/[ \t\f\v]+/g, " ")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  return truncateCodePoints(out, maxChars);
+export function normalizeText(text: string): string {
+  const lines = toLines(text).map((line) => line.replace(/[ \t\f\v]+/g, " ").trimEnd());
+  const out: string[] = [];
+  for (const line of lines) {
+    if (!line.trim() && (!out.length || !out.at(-1)!.trim())) continue;
+    out.push(line);
+  }
+  while (out.length && !out.at(-1)!.trim()) out.pop();
+  return out.join("\n").trim();
 }
 
 /**
- * Cut text to maxChars code points, keeping its beginning and end and placing a
- * "[truncated]" line at the cut (AECS-1 §4.3.4).
+ * Remove quoted reply history while keeping every authored line (AECS-1 §4.3.1). Quoted
+ * lines directly above an authored line are kept as context (at most three per block, with
+ * an omission marker for the rest); trailing quotes, attributions and unprefixed history go.
+ */
+export function stripQuotedChains(text: string): string {
+  return render(tidy(stripQuoted(toLines(text))));
+}
+
+/** Remove a short trailing signature block; a lookalike before a long block is kept (§4.3.1 rule 5). */
+export function stripSignature(text: string): string {
+  const lines = tidy(
+    toLines(text).map((line): Line => [line, line.trim() ? "authored" : "blank"]),
+    false,
+  );
+  return render(tidy(stripSignatureLines(lines)));
+}
+
+// --- segments (§4.3.5) -------------------------------------------------------------------------
+
+export function buildSegments(lines: Line[]): Segment[] {
+  const segments: Array<[SegmentKind, string[]]> = [];
+  let currentKind: SegmentKind | null = null;
+  let current: string[] = [];
+  for (const [text, kind] of lines) {
+    if (kind === "blank") {
+      current.push(text);
+      continue;
+    }
+    if (currentKind !== null && kind !== currentKind) {
+      segments.push([currentKind, current]);
+      current = [];
+    }
+    currentKind = kind; // leading blank lines, if any, join the first segment
+    current.push(text);
+  }
+  if (current.length) segments.push([currentKind ?? "authored", current]);
+  return segments.map(([kind, body], index) => ({ id: `s${index}`, kind, text: body.join("\n") }));
+}
+
+// --- forAI (§4.3.4) ----------------------------------------------------------------------------
+
+const CID = /\[cid:([^\]\s]*)\]/gi;
+const FORWARD_HEADER = /^(?:From|Date|Sent|Subject|To|Cc):\s.*$/i;
+
+function codePoints(value: string): number {
+  let count = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i++;
+    }
+    count++;
+  }
+  return count;
+}
+
+function collapseForwardHeaders(lines: Line[]): Line[] {
+  const out: Line[] = [];
+  for (let index = 0; index < lines.length; ) {
+    const [text, kind] = lines[index]!;
+    if (kind !== "blank" && FORWARD_MARKER.test(text.trim())) {
+      const headers: string[] = [];
+      let cursor = index + 1;
+      while (cursor < lines.length && lines[cursor]![1] !== "blank" && FORWARD_HEADER.test(lines[cursor]![0].trim())) {
+        headers.push(lines[cursor]![0].trim());
+        cursor++;
+      }
+      out.push([`[Forwarded message]${headers.length ? ` ${headers.join("; ")}` : ""}`, kind]);
+      index = cursor;
+      continue;
+    }
+    out.push([text, kind]);
+    index++;
+  }
+  return out;
+}
+
+/** Replace each run of the given kinds (with the blank lines inside it) by one marker line. */
+function dropKinds(lines: Line[], kinds: LineKind[]): Line[] {
+  const out: Line[] = [];
+  let inRun = false;
+  for (const [text, kind] of lines) {
+    if (kinds.includes(kind)) {
+      if (!inRun) out.push([TRUNCATION_MARKER, "omission-marker"]);
+      inRun = true;
+      continue;
+    }
+    if (kind === "blank" && inRun) continue;
+    inRun = false;
+    out.push([text, kind]);
+  }
+  return out;
+}
+
+/** Keep the start of forwarded content, as much as fits, and mark the cut. */
+function cutForwarded(lines: Line[], limit: number): Line[] {
+  const start = lines.findIndex(([, kind]) => kind === "forwarded");
+  if (start < 0) return lines;
+  const before = lines.slice(0, start);
+  const forwarded = lines.slice(start);
+  const budget = limit - codePoints(render(before)) - TRUNCATION_MARKER.length - 2;
+  const kept: Line[] = [forwarded[0]!];
+  let used = codePoints(forwarded[0]![0]);
+  for (const line of forwarded.slice(1)) {
+    const size = codePoints(line[0]);
+    if (used + 1 + size > budget) break;
+    kept.push(line);
+    used += 1 + size;
+  }
+  if (kept.length === forwarded.length) return lines;
+  while (kept.length && kept.at(-1)![1] === "blank") kept.pop();
+  return [...before, ...kept, [TRUNCATION_MARKER, "omission-marker"]];
+}
+
+/**
+ * Cut text to maxChars code points, keeping its beginning and end, with a "[truncated]"
+ * line at the cut. Never splits a code point.
  */
 export function truncateCodePoints(value: string, maxChars: number): { forAI: string; truncated: boolean } {
   const points = Array.from(value);
   if (points.length <= maxChars) return { forAI: value, truncated: false };
+  if (maxChars <= TRUNCATION_MARKER.length) return { forAI: TRUNCATION_MARKER, truncated: true };
   const marker = `\n${TRUNCATION_MARKER}\n`;
   const budget = Math.max(0, maxChars - marker.length);
   const headLength = Math.ceil(budget * 0.75);
   const tailLength = budget - headLength;
   const head = points.slice(0, headLength).join("").trimEnd();
   const tail = tailLength > 0 ? points.slice(points.length - tailLength).join("").trimStart() : "";
-  const forAI = tail ? `${head}${marker}${tail}` : `${head}\n${TRUNCATION_MARKER}`;
-  return { forAI, truncated: true };
+  if (!tail) return { forAI: head ? `${head}\n${TRUNCATION_MARKER}` : TRUNCATION_MARKER, truncated: true };
+  return { forAI: head ? `${head}${marker}${tail}` : `${TRUNCATION_MARKER}\n${tail}`, truncated: true };
 }
 
-/** Render forAI for a model: the stored value plus an optional wrapper. Never stored. */
+/**
+ * The stored forAI value (AECS-1 §4.3.4): derived only from `clean`, with no wrapper or
+ * added material. `lines` are the classified lines of `clean` from cleanBody(); without
+ * them every line counts as authored. Limits count Unicode code points. When the text is
+ * over the limit it is reduced in the spec's order: quoted context first, then forwarded
+ * content beyond its start, then the middle of what remains, each cut marked "[truncated]".
+ */
+export function deriveForAI(
+  clean: string | null,
+  maxChars = DEFAULT_FOR_AI_MAX_CHARS,
+  lines?: Line[],
+): { forAI: string | null; truncated: boolean } {
+  if (clean === null) return { forAI: null, truncated: false };
+  const classified =
+    lines && render(lines) === clean
+      ? lines
+      : toLines(clean).map((line): Line => [line, line.trim() ? "authored" : "blank"]);
+  const rendered = tidy(
+    collapseForwardHeaders(
+      classified.map(([text, kind]): Line => [
+        removeInvisibleCharacters(text).replace(CID, (_match, id: string) => {
+          const name = id.split("@")[0]!.trim();
+          return name ? `[image: ${name}]` : "";
+        }),
+        kind,
+      ]),
+    ),
+  );
+  const output = render(rendered);
+  const limit = Math.max(0, Math.floor(maxChars));
+  if (codePoints(output) <= limit) return { forAI: output, truncated: false };
+  if (limit <= TRUNCATION_MARKER.length) return { forAI: TRUNCATION_MARKER, truncated: true };
+  let reduced = tidy(dropKinds(rendered, ["quoted-context", "omission-marker"]));
+  if (codePoints(render(reduced)) <= limit) return { forAI: render(reduced), truncated: true };
+  reduced = cutForwarded(reduced, limit);
+  if (codePoints(render(reduced)) <= limit) return { forAI: render(reduced), truncated: true };
+  return truncateCodePoints(render(reduced), limit);
+}
+
+/** Render forAI for a model: the stored derivation plus an optional wrapper. Never stored. */
 export function makeForAI(
   clean: string | null,
   email: NormalizedEmail,
   options: ForAIOptions = {},
+  lines?: Line[],
 ): string | null {
-  const { forAI } = deriveForAI(clean, options.forAIMaxChars);
+  const { forAI } = deriveForAI(clean, options.forAIMaxChars, lines);
   if (forAI === null) return null;
   return options.wrapper ? options.wrapper.wrap(forAI, email) : forAI;
-}
-
-function classifyLines(lines: string[]): LineKind[] {
-  return lines.map((line, index) => {
-    const trimmed = line.trim();
-    if (!trimmed) return "blank";
-    if (trimmed.startsWith(">")) return "quoted";
-    if (isAttribution(lines, index)) return "attribution";
-    if (index > 0 && /wrote:$/i.test(trimmed) && isAttribution(lines, index - 1)) return "attribution";
-    return "authored";
-  });
-}
-
-/** "On <date>, <name> wrote:" — on one line, or wrapped onto a second line ending "wrote:". */
-function isAttribution(lines: string[], index: number): boolean {
-  const line = lines[index]?.trim() ?? "";
-  if (/^On\b.+wrote:$/i.test(line)) return true;
-  if (!/^On\b.+/i.test(line)) return false;
-  const next = lines[index + 1]?.trim() ?? "";
-  if (!/wrote:$/i.test(next) || next.length > 80) return false;
-  const after = lines[index + 2]?.trim() ?? "";
-  return after === "" || after.startsWith(">");
-}
-
-function isUnprefixedHistoryStart(lines: string[], index: number): boolean {
-  const line = lines[index]?.trim() ?? "";
-  if (/^-{2,}\s*Original Message\s*-{2,}$/i.test(line)) return true;
-  if (/^_{5,}$/.test(line)) return isHeaderBlock(lines, nextNonEmpty(lines, index));
-  // A header block under a forwarded-message marker introduces forwarded content, which is kept.
-  return isHeaderBlock(lines, index) && !isForwardMarker(lines[previousNonEmpty(lines, index)]);
-}
-
-function isForwardMarker(line: string | undefined): boolean {
-  const trimmed = line?.trim() ?? "";
-  return /^[-_]{2,}\s*Forwarded message\s*[-_]{2,}$/i.test(trimmed) || /^Begin forwarded message:$/i.test(trimmed);
-}
-
-function previousNonEmpty(lines: string[], index: number): number {
-  for (let i = index - 1; i >= 0; i--) if (lines[i]?.trim()) return i;
-  return -1;
-}
-
-/** A "From: …" line followed within five lines by Sent:/Date:/To:/Subject: — a pasted reply or forward header. */
-function isHeaderBlock(lines: string[], index: number): boolean {
-  if (index < 0 || !/^From:\s+\S+/i.test(lines[index]?.trim() ?? "")) return false;
-  return lines
-    .slice(index + 1, index + 6)
-    .map((candidate) => candidate.trim())
-    .filter(Boolean)
-    .some((candidate) => /^(Sent|Date|To|Subject):\s+/i.test(candidate));
-}
-
-function nextNonEmpty(lines: string[], index: number): number {
-  for (let i = index + 1; i < lines.length; i++) if (lines[i]?.trim()) return i;
-  return -1;
-}
-
-function decodeHtmlEntities(text: string): string {
-  return text
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_match, code: string) => decodeCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) =>
-      decodeCodePoint(Number.parseInt(code, 16)),
-    );
-}
-
-function decodeCodePoint(code: number): string {
-  if (!Number.isFinite(code) || code < 0) return "";
-  try {
-    return String.fromCodePoint(code);
-  } catch {
-    return "";
-  }
 }

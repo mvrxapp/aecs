@@ -26,12 +26,40 @@ Spec release history is also kept in each spec's Versioning section
   `processing.forAITruncated`. Invisible Tag, bidirectional and zero-width characters are
   removed from `clean` and `forAI`.
 - Thread ordering ties break by code point, not locale.
+- `metadata.from.email` keeps the addr-spec as written (case preserved); a `From` with no
+  mailbox gives `from: null`. Groups are flattened.
+- MIME parsing is done by the example itself, with bounds (`MAX_MIME_DEPTH`,
+  `MAX_MIME_PARTS`, `MAX_HEADER_BYTES`, `MAX_HEADER_FIELDS`) that end parsing with a
+  warning instead of throwing or hanging. Address lists are split in linear time and capped.
+- HTML to text drops `head`, `title`, `template`, `script` and `style`, and content hidden
+  with `display:none` or `visibility:hidden`, with the `hidden-content` warning.
+- Header octets that are not UTF-8 decode as windows-1252 with `charset-fallback`. Body parts
+  with an unknown or unsupported charset, including UTF-7, are decoded as if no charset
+  were given.
+- `forAI` truncation cuts quoted context first, then forwarded content past its start, then
+  the middle, with a `[truncated]` line at each cut.
+- `inReplyTo` is the first extracted ID; threading tests the whole `In-Reply-To` value.
+- Control characters (C0 except tab and line feed, DEL, C1) are removed with the other
+  invisible characters; ZWJ and ZWNJ are kept.
+
+### Moved
+- The TypeScript example now lives in `examples/typescript/`. The repository root is a
+  private pnpm workspace: `pnpm install --frozen-lockfile && pnpm typecheck && pnpm build &&
+  pnpm test` runs the example's checks, and `pnpm conformance` runs the conformance runner.
+  The build copies the schema and fixtures into the package.
 
 ### Added
 - `thread.threadIdSource`, `content.rawFullEncoding` and `processing.warnings`
   (`message-id-synthesized`, `date-unparseable`, `duplicate-header`).
 - `conformance/run.mjs`, a runner for the conformance driver contract, and
   `conformance/drivers/typescript.mjs`. `pnpm conformance` runs it; the test suite does too.
+- Optional fields: `metadata.sender`, `replyTo`, `receivedAt`, `autoSubmitted`, `listId`,
+  `content.segments`, `signals`, `security.sourceDigest`, `processing.producer` and
+  `processing.textSource`, plus the `opaque-body`, `alternative-mismatch` and
+  `malformed-mime` warnings.
+- Robustness tests: a seeded generator feeds random, structured, mutated and adversarial
+  input and checks that parsing never throws, stays deterministic and keeps the schema
+  invariants.
 
 ## Unreleased: AECS-1 1.2.0 draft
 

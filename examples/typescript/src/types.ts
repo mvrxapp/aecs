@@ -7,13 +7,20 @@ export interface NormalizedEmail {
   messageId: string;
   threadId: string;
   metadata: {
-    from: Address;
+    /** The first mailbox in From, or null when From names no mailbox. */
+    from: Address | null;
+    sender?: Address | null;
+    replyTo?: Address[];
     to: Address[];
     cc: Address[];
     bcc: Address[];
     subject: string | null;
     date: string | null;
     timestamp: number | null;
+    /** Supplied by the transport through ParseOptions.receivedAt; never derived from Date (AECS-1 §6.2). */
+    receivedAt?: string | null;
+    autoSubmitted?: string | null;
+    listId?: string | null;
   };
   content: {
     /** Original message octets: UTF-8 text, or base64 when rawFullEncoding is "base64" (AECS-1 §4.3). */
@@ -25,6 +32,8 @@ export interface NormalizedEmail {
     text: string | null;
     clean: string | null;
     forAI: string | null;
+    /** clean as typed segments (AECS-1 §4.3.5); absent when clean fell back to text. */
+    segments?: Segment[] | null;
   };
   thread: {
     position: number | null;
@@ -33,9 +42,20 @@ export interface NormalizedEmail {
     threadIdSource?: ThreadIdSource;
   };
   attachments: Attachment[];
+  signals?: {
+    isReply?: boolean | null;
+    isForward?: boolean | null;
+    hasListUnsubscribe?: boolean | null;
+  };
+  security?: {
+    /** SHA-256 over exactly the octets rawFull holds, computed by this producer. */
+    sourceDigest?: { alg: string; value: string } | null;
+  };
   processing: {
     processedAt: string;
     specVersion: string;
+    /** "text/html" when any selected body leaf was HTML (AECS-1 §4.3.2). */
+    textSource?: "text/plain" | "text/html" | null;
     /** True when cleanup would have emptied a non-empty body, so clean fell back to text (AECS-1 §4.3.1). */
     cleanFallback?: boolean;
     /** True when forAI was cut; a sender can type "[truncated]", so rely on this flag (AECS-1 §4.3.4). */
@@ -46,6 +66,14 @@ export interface NormalizedEmail {
     /** Attachment handler failures. Not an AECS-1 field, so it carries the x_ prefix (AECS-1 §9). */
     x_attachmentErrors?: AttachmentError[];
   };
+}
+
+export type SegmentKind = "authored" | "quoted-context" | "forwarded" | "omission-marker";
+
+export interface Segment {
+  id: string;
+  kind: SegmentKind;
+  text: string;
 }
 
 export type ThreadIdSource = "references" | "in-reply-to" | "message-id" | "fallback";
@@ -72,6 +100,13 @@ export interface AttachmentError {
 
 export interface ParseOptions extends ForAIOptions {
   maxBodyBytes?: number;
+  /**
+   * When the system of record received the message (IMAP INTERNALDATE, a webhook's receipt
+   * time): an ISO 8601 instant, a Date or epoch seconds. Stored as metadata.receivedAt.
+   */
+  receivedAt?: string | number | Date | null;
+  /** processing.producer. Default: this package's name and version. Null leaves it out. */
+  producer?: { name: string; version: string } | null;
   cleaner?: (text: string) => string | Promise<string>;
   onAttachment?: AttachmentHandler;
   threadIdResolver?: (headers: RawHeaders) => string | Promise<string>;

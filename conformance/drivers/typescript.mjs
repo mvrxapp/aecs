@@ -3,15 +3,12 @@
 // Protocol: specs/conformance/DRIVER.md. Build first: pnpm build (at the repository root).
 import { createInterface } from "node:readline";
 import {
+  cleanBody,
   deriveForAI,
   extractMessageIds,
   normalizeDate,
-  normalizeText,
   parse,
-  removeInvisibleCharacters,
   resolveThreadIdWithSource,
-  stripQuotedChains,
-  stripSignature,
 } from "../../examples/typescript/dist/index.js";
 
 async function handle(request) {
@@ -38,10 +35,8 @@ async function handle(request) {
       return { email: JSON.parse(JSON.stringify(email)) };
     }
     case "clean": {
-      const text = normalizeText(request.text);
-      let clean = removeInvisibleCharacters(normalizeText(stripSignature(stripQuotedChains(text))));
-      if (!clean && text.trim()) clean = text;
-      return { clean: clean || null, forAI: deriveForAI(clean || null).forAI };
+      const { clean, lines } = cleanBody(request.text ?? null);
+      return { clean, forAI: deriveForAI(clean, undefined, lines).forAI };
     }
     default:
       return { unsupported: true };
