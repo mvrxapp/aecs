@@ -136,6 +136,41 @@ Spec-only change. Package code changes are in a separate pull request.
   WHATWG tree construction steps that decide hiding, uses whole-string date matching and
   checks text on every readable body.
 
+### Review fixes, round 4
+- **Cut tags (§4.3.3):** the first start tag token named `frameset`, `select`, `svg`,
+  `math`, `template` or `noscript` ends the readable HTML content. It and everything after
+  it are hidden content, with `hidden-content`. The list of parser behaviours in §4.3.3 is
+  illustrative, not complete.
+- **Document mode (§4.3.3):** quirks, limited-quirks or no-quirks comes from the DOCTYPE
+  as the WHATWG algorithm sets it, read only for the plain DOCTYPE form (anything else is
+  quirks), so `<!DOCTYPE html>` lets a `<table>` close an open `<p>`.
+- **U+0000 in HTML (§4.3.3):** dropped from body text and U+FFFD elsewhere, as the parser
+  does; U+FFFD never makes dropped text count for `hidden-content`.
+- **Content-Type (§4.3.2):** a grammar (comments removed, tokens, quoted strings, first
+  parameter wins, `charset*` ignored); any other value is `malformed-mime` and not a text
+  leaf, so a malformed top-level value gives `opaque-body`.
+- **Charsets (§4.3.2):** labels are trimmed of ASCII whitespace only; each encoding is
+  decoded with its WHATWG decoder and index (JIS X 0208, EUC-KR extensions, Big5 with
+  HKSCS, GBK through gb18030).
+- **base64 (§4.3.2):** characters outside the alphabet are skipped, decoding stops at the
+  first `=`, and a payload that is not complete padded groups adds `malformed-mime`.
+- **Dates (§6, §6.1):** only space and tab count as folding whitespace, so U+00A0 around a
+  value makes it unparseable; `date-unparseable` is now a MUST.
+- **Content preservation (§4.3.1):** a divider directly above an `Original Message`
+  separator belongs to the history.
+- **Snapshots (§2, §8):** the WHATWG HTML and Encoding snapshots are pinned by commit.
+- **Narrowings (§8.1)** list the `Date` whitespace rule; the release notes list the HTML,
+  MIME and charset rules.
+- **Conformance:** 36 new fixtures: 34 in `messages/` (one per cut tag case, DOCTYPE modes,
+  U+0000, `</form>`, `Date` with U+00A0, each multi-octet charset, Content-Type grammar,
+  charset label whitespace, base64), `content/divider-above-original-message.json` and
+  `fixtures/references-multi-id-element.json`. Message fixtures can list `metadataDate`,
+  `metadataTimestamp` and `warningsExclude`. `DRIVER.md` says each `references` element is
+  a whole header value and that `from` is not parsed. `verify.py` decodes every charset
+  with the WHATWG decoders and the index data in `specs/conformance/encoding/` (generated
+  from the pinned snapshot), and implements the cut tags, DOCTYPE modes, U+0000, `</form>`,
+  the Content-Type grammar and base64.
+
 ### Added
 - `content.segments`, a `signals` block and the `security` block (all optional).
 - Companion draft outlines: AECS-ANN-1 (annotations) and AECS-PROFILES-1 (consumer

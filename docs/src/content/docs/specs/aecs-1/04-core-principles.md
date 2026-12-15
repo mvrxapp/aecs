@@ -10,5 +10,6 @@ title: "2. Core Principles"
 - **Deterministic identifiers.** `threadId` is a pure function of the message's own headers, so every conformant implementation produces the same value for the same message ([§5](/aecs/specs/aecs-1/07-threading/)).
 - **Untrusted by default.** Every string in the object comes from the sender unless this document says otherwise ([§7](/aecs/specs/aecs-1/09-security-considerations/)).
 - **UTC everywhere.** Instants are UTC, as ISO 8601 strings with a `Z` suffix or as Unix epoch seconds.
+- **Pinned references.** Where this document follows a WHATWG living standard (HTML, Encoding), it follows the snapshot named in [§8](/aecs/specs/aecs-1/10-versioning/), so a later change upstream never changes a result without a new version of this document.
 
 ---
