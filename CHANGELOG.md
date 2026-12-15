@@ -146,6 +146,28 @@ Spec-only change. Package code changes are in a separate pull request.
   fixtures.
 - The publication README no longer links to the removed PDF.
 
+### Review fixes, round 2
+- **Header section (§4.2):** unfolding and field names are defined. A line that is neither
+  a field nor a continuation is skipped with `malformed-mime` and the header continues; a
+  first line that starts with whitespace is read as a field when it contains `:`.
+- **Encoded words (§4.2):** the syntax and validity of `B` and `Q` payloads are defined
+  (complete padded base64 groups; `=` followed by two hex digits). Invalid words, such as
+  `=?utf-8?Q?=ZZ?=` or unpadded base64, stay literal. Each word is decoded on its own, so a
+  character split across two words gives U+FFFD. An unknown charset label is ignored with
+  `charset-fallback`, and display names follow the same warning rule.
+- **Addresses (§4.2):** `;` always ends an entry, every `:` discards the text before it, an
+  unclosed `<` runs to the end of the field, White_Space inside `<...>` is trimmed, and
+  the display name is defined.
+- **Hidden HTML (§4.3.3):** a CSS comment with no `*/` runs to the end of the style value;
+  examples for comments before, after and inside a declaration.
+- **Narrowings (§8.1)** and the `malformed-mime` registry entry updated to match.
+- **Conformance:** 14 `messages/` fixtures for groups, `<<id>>` Message-IDs, encoded-word
+  edge cases, non-field header lines and hidden HTML with CSS comments (new
+  `textMustContain` and `textMustNotContain` keys). `verify.py` reports `malformed-mime`
+  for a skipped header line and `charset-fallback` from a `From` display name, checks
+  hidden HTML in a top-level `text/html` body, and spells out its encoded-word, base64 and
+  hex rules so they do not depend on the Python version.
+
 ### Added
 - `content.segments`, a `signals` block and the `security` block (all optional).
 - Companion draft outlines: AECS-ANN-1 (annotations) and AECS-PROFILES-1 (consumer

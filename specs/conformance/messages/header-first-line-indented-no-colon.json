@@ -1,0 +1,22 @@
+{
+  "description": "The first line starts with a tab and has no ':'. It continues nothing and is not a field, so it is skipped with malformed-mime and the fields after it are read.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "CXN0cmF5IGZvbGRlZCB0ZXh0DQpGcm9tOiBTYW0gPHNhbUBleGFtcGxlLmNvbT4NClRvOiBBbGV4IDxhbGV4QGV4YW1wbGUub3JnPg0KU3ViamVjdDogVGVhbSB1cGRhdGUNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpTZWUgdGhlIHJlcG9ydC4NCg=="
+  },
+  "expected": {
+    "messageId": "generated-3afecfe68a1692f7d1fcd5ca2662e40d@aecs.local",
+    "threadId": "3f51a451ca21ca92e1729e7caeb618462d7c16a2a4171d12535ec3d7b3e5f95a",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "\tstray folded text\r\nFrom: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Team update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee the report.\r\n",
+    "metadataFrom": {
+      "name": "Sam",
+      "email": "sam@example.com"
+    },
+    "warningsInclude": [
+      "malformed-mime",
+      "message-id-synthesized"
+    ]
+  }
+}

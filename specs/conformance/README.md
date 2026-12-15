@@ -53,8 +53,11 @@ Each file holds `cases`. A references case has `input` (raw `references`, `inRep
 `expected` lists `messageId`, `threadId`, `threadIdSource`, `rawFullEncoding`, `rawFull`
 where given, `metadataFrom` where given (the whole `metadata.from` value, an Address
 object or `null`), and `warningsInclude` (warnings `processing.warnings` MUST contain).
-`charset-fallback` from a body part and `malformed-mime` come from body decoding, so they
-are Content producer checks (AECS1-C1). Where a result depends on a limit the producer
+`charset-fallback` from a body part and `malformed-mime` from the MIME structure are
+Content producer checks (AECS1-C1); `malformed-mime` from a skipped header line is a Core
+producer check. An HTML fixture may also list `textMustContain` (substrings
+`content.text` MUST contain) and `textMustNotContain` (substrings `content.text`,
+`content.clean` and `content.forAI` MUST NOT contain), a Content producer check (AECS1-C2). Where a result depends on a limit the producer
 chooses (MIME depth, part size), a fixture asserts only what AECS-1 requires whatever the
 limit: the object is returned with identifiers from the header section.
 
@@ -83,6 +86,20 @@ limit: the object is returned with identifiers from the header section.
 | [`from-empty-angle-brackets.json`](./messages/from-empty-angle-brackets.json) | `Mailer <>` is not a mailbox: `metadata.from` null |
 | [`from-incomplete-address.json`](./messages/from-incomplete-address.json) | `a@` is not a mailbox: `metadata.from` null |
 | [`from-group-then-mailbox.json`](./messages/from-group-then-mailbox.json) | `Undisclosed:;, ben@example.org`: the empty group adds nothing |
+| [`from-group-members.json`](./messages/from-group-members.json) | `Team: a@example.com, b@example.com;`: the group name is discarded, the first member wins |
+| [`from-angle-whitespace.json`](./messages/from-angle-whitespace.json) | `A < a@example.com >`: White_Space inside the brackets is trimmed |
+| [`from-unclosed-angle.json`](./messages/from-unclosed-angle.json) | `A <a@example.com, b@example.com`: an unclosed `<` runs to the end, no mailbox |
+| [`from-second-colon.json`](./messages/from-second-colon.json) | `Outer: Inner: a@example.com;`: a second `:` discards again |
+| [`message-id-double-brackets.json`](./messages/message-id-double-brackets.json) | `<<a@example.com>>`: one pair of brackets is removed, giving `<a@example.com>` |
+| [`encoded-word-invalid-q-escape.json`](./messages/encoded-word-invalid-q-escape.json) | `=ZZ` is not a Q escape: the word stays literal in a display name and a subject |
+| [`encoded-word-unpadded-base64.json`](./messages/encoded-word-unpadded-base64.json) | Unpadded base64 is not valid: the word stays literal |
+| [`encoded-word-split-multioctet.json`](./messages/encoded-word-split-multioctet.json) | A UTF-8 sequence split across two words gives two U+FFFD, not the joined character |
+| [`encoded-word-unknown-charset.json`](./messages/encoded-word-unknown-charset.json) | An unknown charset label is ignored: UTF-8, else `windows-1252`, with `charset-fallback` |
+| [`header-non-field-line.json`](./messages/header-non-field-line.json) | A header line with no `:` is skipped with `malformed-mime`; the header continues |
+| [`header-continuation-after-non-field.json`](./messages/header-continuation-after-non-field.json) | A continuation after a skipped line continues the field before it |
+| [`header-first-line-indented.json`](./messages/header-first-line-indented.json) | A first line that starts with a space and contains `:` is a field |
+| [`header-first-line-indented-no-colon.json`](./messages/header-first-line-indented-no-colon.json) | A first line that starts with a tab and has no `:` is skipped with `malformed-mime` |
+| [`html-hidden-css-comments.json`](./messages/html-hidden-css-comments.json) | CSS comments are removed before matching `display:none` and `visibility:hidden`; an unterminated comment runs to the end |
 | [`charset-utf7.json`](./messages/charset-utf7.json) | UTF-7 is treated as no charset |
 | [`unterminated-boundary.json`](./messages/unterminated-boundary.json) | Missing closing delimiter: object returned, `malformed-mime` |
 | [`deep-multipart.json`](./messages/deep-multipart.json) | Multipart nested 1000 deep |
@@ -134,7 +151,8 @@ characters or sequences that MUST be removed.
 ## Checking the fixtures themselves
 
 [`verify.py`](./verify.py) is an independent, minimal reading of AECS-1 §4.1.1, §4.2,
-§4.3, §4.3.4, §5 and §6 (not an implementation). It confirms every fixture's expected values agree
+§4.3, §4.3.3 (hidden HTML in a top-level `text/html` body), §4.3.4, §5 and §6 (not an
+implementation). It confirms every fixture's expected values agree
 with the specification. For whole messages it finds only the warnings it can determine from
 the header section and the top-level body part; a fixture's `warningsInclude` must list
 each of those that applies and nothing it cannot find. It uses only the Python standard library; the `schema/` checks run when
