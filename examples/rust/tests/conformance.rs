@@ -75,8 +75,12 @@ fn driver_answers_every_line() {
         r#"{"op":"clean","text":"> only quoted"}"#,
         r#"{"op":"normalize","rawBase64":""}"#,
         &oversized,
-        r#"{"op":"threadId","from":"MAILER-DAEMON","subject":"Notice","date":"Mon, 29 Jun 2026 09:15:00 +0800"}"#,
-        r#"{"op":"threadId","from":"Undisclosed senders:;","subject":"Notice","date":"Mon, 29 Jun 2026 09:15:00 +0800"}"#,
+        r#"{"op":"threadId","from":null,"subject":"Notice","date":"Mon, 29 Jun 2026 09:15:00 +0800"}"#,
+        r#"{"op":"threadId","subject":"Notice","date":"Mon, 29 Jun 2026 09:15:00 +0800"}"#,
+        r#"{"op":"threadId","from":"A@Example.COM","subject":"Notice","date":"Mon, 29 Jun 2026 09:15:00 +0800"}"#,
+        r#"{"op":"threadId","from":"a@example.com","subject":"Notice","date":"Mon, 29 Jun 2026 09:15:00 +0800"}"#,
+        r#"{"op":"threadId","from":"A <a@example.com>","subject":"Notice","date":"Mon, 29 Jun 2026 09:15:00 +0800"}"#,
+        r#"{"op":"threadId","references":["<a@example.com> <c@example.com>"],"inReplyTo":"<p@example.com>"}"#,
     ];
     {
         let stdin = child.stdin.as_mut().unwrap();
@@ -117,4 +121,11 @@ fn driver_answers_every_line() {
         lines[11]["threadId"],
         "0206841e74bc1a87fd06b347dfeaac3ff58d6971c710f910f5236a975bf04cb2"
     );
+    // `from` is the addr-spec, used as given: lowercased for the hash, never parsed as a
+    // From header value.
+    assert_eq!(lines[12]["threadId"], lines[13]["threadId"]);
+    assert_ne!(lines[13]["threadId"], lines[14]["threadId"]);
+    // Each `references` element is a whole header value: its Message-IDs are extracted.
+    assert_eq!(lines[15]["threadId"], "a@example.com");
+    assert_eq!(lines[15]["threadIdSource"], "references");
 }

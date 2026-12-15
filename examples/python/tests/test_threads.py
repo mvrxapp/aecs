@@ -10,7 +10,9 @@ class ThreadingFixtures(unittest.TestCase):
             with self.subTest(name):
                 given = fixture["input"]
                 date, timestamp = parse_date(given["date"])
-                got, _ = thread_id(given["messageId"], given["inReplyTo"], given["references"],
+                # Each references element is a whole header value (DRIVER.md).
+                references = [found for element in given["references"] for found in extract_ids(element)]
+                got, _ = thread_id(given["messageId"], given["inReplyTo"], references,
                                    given["from"], given["subject"], date)
                 self.assertEqual(got, fixture["expected"]["threadId"])
                 self.assertEqual(timestamp, fixture["expected"]["metadataTimestamp"])

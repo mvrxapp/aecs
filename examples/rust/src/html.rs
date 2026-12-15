@@ -1,15 +1,22 @@
 //! Deriving `text` from HTML (AECS-1 §4.3.3).
 //!
 //! Which element each piece of text belongs to is decided as the WHATWG HTML parsing
-//! algorithm decides it, with scripting disabled. This module implements the parts of that
-//! algorithm that decide hiding, as the conformance checker does: the tokenizer (tags,
-//! attributes, comments, character references, raw text), the stack of open elements with
-//! the scope rules for end tags, the start tags that close open elements, the head (with
-//! `noscript` in it), the `html` and `body` elements, the form element pointer, foster
-//! parenting around tables, the list of active formatting elements (reopened with their
-//! attributes) and the adoption agency algorithm. It does not model quirks mode (`<table>`
-//! never closes an open `<p>`), template contents, `<select>`, foreign content (apart from
-//! self-closing tags) or framesets. It never fetches anything and never fails.
+//! algorithm decides it, with scripting disabled, except that the first start tag token
+//! named `frameset`, `select`, `svg`, `math`, `template` or `noscript` ends the readable
+//! content: the document is read as if it ended just before that tag, and the rest (the tag
+//! included) is hidden content, so a cut always adds `hidden-content`. A U+0000 in
+//! data-state text is dropped; elsewhere (raw text, RCDATA, plaintext, tag and attribute
+//! names and values) it becomes U+FFFD, and U+FFFD never counts toward `hidden-content`.
+//!
+//! So this module never meets those constructs, and implements the rest of the algorithm
+//! that decides hiding, as the conformance checker does: the tokenizer (tags, attributes,
+//! comments, DOCTYPE, character references, raw text, U+0000), the document mode (quirks
+//! unless a DOCTYPE of the plain form says otherwise; only a `<table>` closing an open `<p>`
+//! depends on it), the stack of open elements with the scope rules for end tags, the start
+//! tags that close open elements, the head, `html` and `body` elements, the form element
+//! pointer, foster parenting around tables, the list of active formatting elements
+//! (reopened with their attributes) and the adoption agency algorithm. It never fetches
+//! anything and never fails.
 //!
 //! The tree builder's walks over the stack and the formatting list are counted against a
 //! budget linear in the input. Input that would exceed it (deep nesting built to make
@@ -43,7 +50,16 @@ const MAX_QUOTE_DEPTH: usize = 32;
 
 /// Content that is never text: no warning when it is left out.
 fn is_excluded(tag: &str) -> bool {
-    matches!(tag, "head" | "title" | "style" | "script" | "template")
+    matches!(tag, "head" | "title" | "style" | "script")
+}
+
+/// Start tags that end the readable content (§4.3.3): the first such start tag token and
+/// everything after it are hidden content.
+fn is_cut_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "frameset" | "select" | "svg" | "math" | "template" | "noscript"
+    )
 }
 
 /// Elements whose content a browser never renders: their text is hidden content.
@@ -659,6 +675,10 @@ struct Tree {
     body: Option<usize>,
     /// The form element pointer.
     form: Option<usize>,
+    /// The "initial" insertion mode: no token yet but whitespace, comments and DOCTYPEs.
+    initial: bool,
+    /// Quirks mode, unless a DOCTYPE in the initial insertion mode says otherwise.
+    quirks: bool,
     /// The list of active formatting elements.
     formatting: Vec<Entry>,
     /// Open elements by tag name, so that a test for an element that is not open at all
@@ -680,6 +700,8 @@ impl Tree {
             head: None,
             body: None,
             form: None,
+            initial: true,
+            quirks: true,
             formatting: Vec::new(),
             open_count: HashMap::new(),
             work: 0,
@@ -1187,8 +1209,13 @@ impl Tree {
         self.attach(id, parent, before);
     }
 
-    fn head_noscript(&self) -> bool {
-        self.body.is_none() && self.current_is("noscript")
+    /// A DOCTYPE token (raw markup, `<!` to `>`): in the initial insertion mode it sets the
+    /// document mode.
+    fn doctype(&mut self, raw: &str) {
+        if self.initial {
+            self.quirks = doctype_is_quirks(raw);
+        }
+        self.initial = false;
     }
 
     fn start_body(&mut self) {
@@ -1228,7 +1255,7 @@ impl Tree {
             Some(node) => node,
             None => {
                 let whitespace = data.bytes().all(is_html_ws);
-                if self.head_noscript() || (self.current_is("colgroup") && self.in_table_mode()) {
+                if self.current_is("colgroup") && self.in_table_mode() {
                     if whitespace && self.body.is_none() {
                         return;
                     }
@@ -1266,7 +1293,7 @@ impl Tree {
 
     /// Process a start tag. Returns the element whose content follows (for raw text), or
     /// `None` when the tag was ignored or is void.
-    fn start(&mut self, tag: &str, attrs: Attrs, self_closing: bool) -> Option<usize> {
+    fn start(&mut self, tag: &str, attrs: Attrs) -> Option<usize> {
         let tag = if tag == "image" { "img" } else { tag };
         if tag == "html" || (tag == "body" && self.body.is_some()) {
             let target = if tag == "html" {
@@ -1295,13 +1322,6 @@ impl Tree {
             // Anything else closes the column group.
             self.pop();
         }
-        if self.head_noscript() {
-            if matches!(tag, "head" | "noscript") {
-                return None;
-            }
-            // Any other start tag closes it (the elements allowed in it stay in the head).
-            self.pop();
-        }
         if tag == "head" {
             if self.head.is_none() && self.body.is_none() {
                 self.head = Some(self.insert("head", attrs, true, false));
@@ -1309,7 +1329,7 @@ impl Tree {
             return None;
         }
         if self.body.is_none() && matches!(self.tag(self.current()), "html" | "head") {
-            if is_head_element(tag) || tag == "noscript" {
+            if is_head_element(tag) {
                 // Before the body these go into the head, implied when there was no <head>.
                 let head = match self.head {
                     Some(head) => head,
@@ -1330,7 +1350,6 @@ impl Tree {
             }
             self.start_body();
         }
-        let foreign = self.any_open(&["svg", "math"]);
         if is_table_child(tag) {
             if !self.in_scope(&["table"], is_table_scope) {
                 return None;
@@ -1370,19 +1389,19 @@ impl Tree {
             table_mode = self.in_table_mode();
         }
         if tag == "form" {
-            let templated = self.is_open("template");
-            if self.form.is_some() && !templated {
+            if self.form.is_some() {
                 return None;
             }
             if table_mode {
-                if templated {
-                    return None;
-                }
                 self.form = Some(self.insert(tag, attrs, false, false));
                 return None;
             }
         }
         if closes_p(tag) && self.in_scope(&["p"], is_button_scope) {
+            self.pop_until(&["p"], false);
+        }
+        // Outside quirks mode a `<table>` closes an open `<p>` too.
+        if tag == "table" && !table_mode && !self.quirks && self.in_scope(&["p"], is_button_scope) {
             self.pop_until(&["p"], false);
         }
         if is_heading(tag) && is_heading(self.tag(self.current())) {
@@ -1440,7 +1459,7 @@ impl Tree {
             self.reconstruct();
         }
         let foster = self.is_table_context_current() && table_mode && !table_keeps(tag);
-        let void = is_void(tag) || (self_closing && (foreign || matches!(tag, "svg" | "math")));
+        let void = is_void(tag);
         let node = self.insert(tag, attrs, !void, foster);
         if is_formatting(tag) {
             self.push_formatting(node);
@@ -1448,7 +1467,7 @@ impl Tree {
         if is_marker_element(tag) {
             self.formatting.push(Entry::Marker);
         }
-        if tag == "form" && !self.is_open("template") {
+        if tag == "form" {
             self.form = Some(node);
         }
         (!void).then_some(node)
@@ -1456,19 +1475,9 @@ impl Tree {
 
     fn end(&mut self, tag: &str) {
         if tag == "template" {
-            if self.is_open("template") {
-                self.pop_until(&["template"], false);
-                self.clear_to_marker();
-            }
+            // No template element is ever open: a template start tag ends the readable
+            // content.
             return;
-        }
-        if self.head_noscript() {
-            if matches!(tag, "noscript" | "br") {
-                self.pop();
-            }
-            if tag != "br" {
-                return;
-            }
         }
         if self.body.is_none() {
             if tag == "head" && self.head.is_some_and(|head| self.nodes[head].open) {
@@ -1487,12 +1496,15 @@ impl Tree {
             }
             return;
         }
-        if tag == "form" && !self.is_open("template") {
-            // The form element is removed from the stack; elements opened inside it stay
-            // open.
+        if tag == "form" {
+            // Implied end tags are generated, then the form element is removed from the
+            // stack; other elements opened inside it stay open.
             let node = self.form.take();
             if let Some(node) = node {
-                if self.nodes[node].open && self.in_scope(&["form"], is_scope) {
+                if self.nodes[node].open && self.in_scope_node(node, is_scope) {
+                    while is_implied_end(self.tag(self.current())) {
+                        self.pop();
+                    }
                     self.remove_from_stack(node);
                 }
             }
@@ -1535,7 +1547,6 @@ struct Tag {
     end: usize,
     name: String,
     attrs: Attrs,
-    self_closing: bool,
 }
 
 /// Read the tag at `s[i]` (`<` then a letter, or `</` then a letter). `None` when the
@@ -1553,14 +1564,10 @@ fn read_tag(s: &str, i: usize) -> Option<Tag> {
     if k >= n {
         return None;
     }
-    let name = s[j..k].to_ascii_lowercase();
+    let name = nul_to_replacement(&s[j..k].to_ascii_lowercase());
     let mut attrs = Attrs::new();
-    let mut self_closing = false;
     loop {
         while k < n && ws_or(k, b"/") {
-            if b[k] == b'/' && b.get(k + 1) == Some(&b'>') {
-                self_closing = true;
-            }
             k += 1;
         }
         if k >= n {
@@ -1571,7 +1578,6 @@ fn read_tag(s: &str, i: usize) -> Option<Tag> {
                 end: k + 1,
                 name,
                 attrs,
-                self_closing,
             });
         }
         let start = k;
@@ -1580,7 +1586,7 @@ fn read_tag(s: &str, i: usize) -> Option<Tag> {
         while k < n && !ws_or(k, b"/>=") {
             k += 1;
         }
-        let attr = s[start..k].to_ascii_lowercase();
+        let attr = nul_to_replacement(&s[start..k].to_ascii_lowercase());
         while k < n && is_html_ws(b[k]) {
             k += 1;
         }
@@ -1595,14 +1601,14 @@ fn read_tag(s: &str, i: usize) -> Option<Tag> {
             }
             if matches!(b[k], b'"' | b'\'') {
                 let close = s[k + 1..].find(b[k] as char)? + k + 1;
-                value = decode_references(&s[k + 1..close], true);
+                value = decode_references(&nul_to_replacement(&s[k + 1..close]), true);
                 k = close + 1;
             } else if b[k] != b'>' {
                 let start = k;
                 while k < n && !ws_or(k, b">") {
                     k += 1;
                 }
-                value = decode_references(&s[start..k], true);
+                value = decode_references(&nul_to_replacement(&s[start..k]), true);
             }
         }
         attrs.entry(attr).or_insert(value);
@@ -1696,23 +1702,53 @@ fn script_end(s: &[u8], mut i: usize) -> usize {
     n
 }
 
-/// Build the tree of `markup`. The flag is true when the work bound stopped the parse.
-fn parse_html(markup: &str) -> (Tree, bool) {
+/// The tree built from some markup.
+struct Parsed {
+    tree: Tree,
+    /// The work bound stopped the parse.
+    truncated: bool,
+    /// A start tag that ends the readable content was found (§4.3.3): it and everything
+    /// after it are hidden content.
+    cut: bool,
+}
+
+/// Build the tree of `markup`. The parse stops at the first start tag that ends the
+/// readable content ([`is_cut_tag`]) or at the work bound.
+fn parse_html(markup: &str) -> Parsed {
     let s = markup.replace("\r\n", "\n").replace('\r', "\n");
     let b = s.as_bytes();
     let n = b.len();
     let mut tree = Tree::new(WORK_BASE.saturating_add(n.saturating_mul(WORK_PER_OCTET)));
+    // Text read in the data state. A character token other than whitespace ends the initial
+    // insertion mode (a reference can give whitespace, and U+0000 is not whitespace).
+    // U+0000 in the data state is dropped by tree construction in every insertion mode.
+    let data = |tree: &mut Tree, raw: &str| {
+        let decoded = decode_references(raw, false);
+        if decoded.bytes().any(|c| !is_html_ws(c) && c != b'\r') {
+            tree.initial = false;
+        }
+        let decoded = if decoded.contains('\0') {
+            decoded.replace('\0', "")
+        } else {
+            decoded
+        };
+        tree.text(decoded, None);
+    };
     let mut i = 0;
     while i < n {
         if tree.exhausted() {
-            return (tree, true);
+            return Parsed {
+                tree,
+                truncated: true,
+                cut: false,
+            };
         }
         let Some(offset) = s[i..].find('<') else {
-            tree.text(decode_references(&s[i..], false), None);
+            data(&mut tree, &s[i..]);
             break;
         };
         let lt = i + offset;
-        tree.text(decode_references(&s[i..lt], false), None);
+        data(&mut tree, &s[i..lt]);
         i = lt;
         let next = b.get(i + 1).copied();
         let after_slash = b.get(i + 2).copied();
@@ -1737,27 +1773,43 @@ fn parse_html(markup: &str) -> (Tree, bool) {
             || (next == Some(b'/')
                 && after_slash.is_some_and(|c| !c.is_ascii_alphabetic() && c != b'>'))
         {
-            i = s[i + 2..].find('>').map_or(n, |p| i + 2 + p + 1);
+            // A DOCTYPE or a bogus comment; either ends at the next ">".
+            let end = s[i + 2..].find('>').map_or(n, |p| i + 2 + p + 1);
+            if b.get(i + 2..i + 9)
+                .is_some_and(|word| word.eq_ignore_ascii_case(b"doctype"))
+            {
+                tree.doctype(&s[i..end]);
+            }
+            i = end;
         } else if next == Some(b'/') && after_slash == Some(b'>') {
             i += 3;
         } else if next == Some(b'/') && after_slash.is_none() {
+            tree.initial = false;
             tree.text("</".to_string(), None);
             i = n;
         } else if next.is_some_and(|c| c.is_ascii_alphabetic())
             || (next == Some(b'/') && after_slash.is_some_and(|c| c.is_ascii_alphabetic()))
         {
             let Some(tag) = read_tag(&s, i) else { break };
+            tree.initial = false;
             i = tag.end;
             if next == Some(b'/') {
                 tree.end(&tag.name);
                 continue;
             }
-            let Some(node) = tree.start(&tag.name, tag.attrs, tag.self_closing) else {
+            if is_cut_tag(&tag.name) {
+                return Parsed {
+                    tree,
+                    truncated: false,
+                    cut: true,
+                };
+            }
+            let Some(node) = tree.start(&tag.name, tag.attrs) else {
                 continue;
             };
             let name = tag.name.as_str();
             if name == "plaintext" {
-                tree.text(s[i..].to_string(), Some(node));
+                tree.text(nul_to_replacement(&s[i..]), Some(node));
                 break;
             }
             if is_rawtext(name) || is_rcdata(name) || name == "script" {
@@ -1768,11 +1820,12 @@ fn parse_html(markup: &str) -> (Tree, bool) {
                         .find(|&k| b[k] == b'<' && end_tag_at(b, k, name))
                         .unwrap_or(n)
                 };
-                let content = &s[i..stop];
+                // U+0000 in RCDATA, RAWTEXT and script data is U+FFFD.
+                let content = nul_to_replacement(&s[i..stop]);
                 let content = if is_rcdata(name) {
-                    decode_references(content, false)
+                    decode_references(&content, false)
                 } else {
-                    content.to_string()
+                    content
                 };
                 tree.text(content, Some(node));
                 let Some(end) = (stop < n).then(|| read_tag(&s, stop)).flatten() else {
@@ -1784,12 +1837,201 @@ fn parse_html(markup: &str) -> (Tree, bool) {
                 }
             }
         } else {
+            tree.initial = false;
             tree.text("<".to_string(), None);
             i += 1;
         }
     }
-    let exhausted = tree.exhausted();
-    (tree, exhausted)
+    let truncated = tree.exhausted();
+    Parsed {
+        tree,
+        truncated,
+        cut: false,
+    }
+}
+
+/// `text` with each U+0000 replaced by U+FFFD, as the tokenizer does outside the data state.
+fn nul_to_replacement(text: &str) -> String {
+    text.replace('\0', "\u{FFFD}")
+}
+
+/// Elements that "generate implied end tags" closes.
+fn is_implied_end(tag: &str) -> bool {
+    matches!(
+        tag,
+        "dd" | "dt" | "li" | "optgroup" | "option" | "p" | "rb" | "rp" | "rt" | "rtc"
+    )
+}
+
+// ---------------------------------------------------------------------------------------
+// The document mode (WHATWG HTML, the "initial" insertion mode).
+
+/// Public identifiers that give quirks mode, lowercased.
+const QUIRKS_PUBLIC_IDS: &[&str] = &[
+    "-//w3o//dtd w3 html strict 3.0//en//",
+    "-/w3c/dtd html 4.0 transitional/en",
+    "html",
+];
+/// The system identifier that gives quirks mode, lowercased.
+const QUIRKS_SYSTEM_ID: &str = "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd";
+/// Public identifier prefixes that give quirks mode, lowercased.
+const QUIRKS_PUBLIC_PREFIXES: &[&str] = &[
+    "+//silmaril//dtd html pro v0r11 19970101//",
+    "-//as//dtd html 3.0 aswedit + extensions//",
+    "-//advasoft ltd//dtd html 3.0 aswedit + extensions//",
+    "-//ietf//dtd html 2.0 level 1//",
+    "-//ietf//dtd html 2.0 level 2//",
+    "-//ietf//dtd html 2.0 strict level 1//",
+    "-//ietf//dtd html 2.0 strict level 2//",
+    "-//ietf//dtd html 2.0 strict//",
+    "-//ietf//dtd html 2.0//",
+    "-//ietf//dtd html 2.1e//",
+    "-//ietf//dtd html 3.0//",
+    "-//ietf//dtd html 3.2 final//",
+    "-//ietf//dtd html 3.2//",
+    "-//ietf//dtd html 3//",
+    "-//ietf//dtd html level 0//",
+    "-//ietf//dtd html level 1//",
+    "-//ietf//dtd html level 2//",
+    "-//ietf//dtd html level 3//",
+    "-//ietf//dtd html strict level 0//",
+    "-//ietf//dtd html strict level 1//",
+    "-//ietf//dtd html strict level 2//",
+    "-//ietf//dtd html strict level 3//",
+    "-//ietf//dtd html strict//",
+    "-//ietf//dtd html//",
+    "-//metrius//dtd metrius presentational//",
+    "-//microsoft//dtd internet explorer 2.0 html strict//",
+    "-//microsoft//dtd internet explorer 2.0 html//",
+    "-//microsoft//dtd internet explorer 2.0 tables//",
+    "-//microsoft//dtd internet explorer 3.0 html strict//",
+    "-//microsoft//dtd internet explorer 3.0 html//",
+    "-//microsoft//dtd internet explorer 3.0 tables//",
+    "-//netscape comm. corp.//dtd html//",
+    "-//netscape comm. corp.//dtd strict html//",
+    "-//o'reilly and associates//dtd html 2.0//",
+    "-//o'reilly and associates//dtd html extended 1.0//",
+    "-//o'reilly and associates//dtd html extended relaxed 1.0//",
+    "-//sq//dtd html 2.0 hotmetal + extensions//",
+    "-//softquad software//dtd hotmetal pro 6.0::19990601::extensions to html 4.0//",
+    "-//softquad//dtd hotmetal pro 4.0::19971010::extensions to html 4.0//",
+    "-//spyglass//dtd html 2.0 extended//",
+    "-//sun microsystems corp.//dtd hotjava html//",
+    "-//sun microsystems corp.//dtd hotjava strict html//",
+    "-//w3c//dtd html 3 1995-03-24//",
+    "-//w3c//dtd html 3.2 draft//",
+    "-//w3c//dtd html 3.2 final//",
+    "-//w3c//dtd html 3.2//",
+    "-//w3c//dtd html 3.2s draft//",
+    "-//w3c//dtd html 4.0 frameset//",
+    "-//w3c//dtd html 4.0 transitional//",
+    "-//w3c//dtd html experimental 19960712//",
+    "-//w3c//dtd html experimental 970421//",
+    "-//w3c//dtd w3 html//",
+    "-//w3o//dtd w3 html 3.0//",
+    "-//webtechs//dtd mozilla html 2.0//",
+    "-//webtechs//dtd mozilla html//",
+];
+/// Public identifier prefixes that give quirks mode when there is no system identifier.
+const QUIRKS_PUBLIC_PREFIXES_NO_SYSTEM: &[&str] = &[
+    "-//w3c//dtd html 4.01 frameset//",
+    "-//w3c//dtd html 4.01 transitional//",
+];
+
+/// The DOCTYPE's name and identifiers, when it has the plain form whose parts are read
+/// (§4.3.3): `<!doctype`, ASCII whitespace, a name, then optionally `public` and a quoted
+/// public identifier with an optional quoted system identifier, or `system` and a quoted
+/// system identifier, then optional ASCII whitespace and `>`. Keywords are ASCII
+/// case-insensitive; an identifier is in double or single quotes and holds no U+0000.
+/// Identifiers are returned without their quotes.
+fn doctype_parts(raw: &str) -> Option<(&str, Option<&str>, Option<&str>)> {
+    fn is_ws(c: u8) -> bool {
+        matches!(c, b'\t' | b'\n' | b'\x0c' | b' ')
+    }
+    let b = raw.as_bytes();
+    let n = b.len();
+    let skip = |mut i: usize| {
+        while i < n && is_ws(b[i]) {
+            i += 1;
+        }
+        i
+    };
+    // At least one whitespace, then the next position.
+    let required_ws = |i: usize| (i < n && is_ws(b[i])).then(|| skip(i));
+    let keyword = |i: usize, word: &[u8]| {
+        b.get(i..i + word.len())
+            .is_some_and(|w| w.eq_ignore_ascii_case(word))
+            .then_some(i + word.len())
+    };
+    let quoted = |i: usize| -> Option<(&str, usize)> {
+        let quote = *b.get(i)?;
+        if quote != b'"' && quote != b'\'' {
+            return None;
+        }
+        let close = b[i + 1..].iter().position(|&c| c == quote || c == 0)? + i + 1;
+        (b[close] == quote).then(|| (&raw[i + 1..close], close + 1))
+    };
+    let mut i = required_ws(keyword(0, b"<!doctype")?)?;
+    let name_start = i;
+    while i < n && !is_ws(b[i]) && b[i] != b'>' && b[i] != 0 {
+        i += 1;
+    }
+    if i == name_start {
+        return None;
+    }
+    let name = &raw[name_start..i];
+    let mut public = None;
+    let mut system = None;
+    // An optional identifier part, which needs whitespace before it.
+    if let Some(at) = required_ws(i) {
+        if let Some(after) = keyword(at, b"public").and_then(required_ws) {
+            let (id, next) = quoted(after)?;
+            public = Some(id);
+            i = next;
+            if let Some((id, next)) = required_ws(i).and_then(quoted) {
+                system = Some(id);
+                i = next;
+            }
+        } else if let Some(after) = keyword(at, b"system").and_then(required_ws) {
+            let (id, next) = quoted(after)?;
+            system = Some(id);
+            i = next;
+        }
+    }
+    i = skip(i);
+    (i + 1 == n && b[i] == b'>').then_some((name, public, system))
+}
+
+/// True when the DOCTYPE (raw markup, `<!` to `>`) puts the document in quirks mode: any
+/// DOCTYPE not of the plain form, a name other than `html`, or an identifier on the WHATWG
+/// quirks lists. Limited-quirks mode behaves as no-quirks here.
+fn doctype_is_quirks(raw: &str) -> bool {
+    let Some((name, public, system)) = doctype_parts(raw) else {
+        return true;
+    };
+    if !name.eq_ignore_ascii_case("html") {
+        return true;
+    }
+    let public = public.map(str::to_ascii_lowercase);
+    let system = system.map(str::to_ascii_lowercase);
+    if system.as_deref() == Some(QUIRKS_SYSTEM_ID) {
+        return true;
+    }
+    if let Some(public) = public.as_deref() {
+        if QUIRKS_PUBLIC_IDS.contains(&public)
+            || QUIRKS_PUBLIC_PREFIXES.iter().any(|p| public.starts_with(p))
+        {
+            return true;
+        }
+        if system.is_none()
+            && QUIRKS_PUBLIC_PREFIXES_NO_SYSTEM
+                .iter()
+                .any(|p| public.starts_with(p))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2048,7 +2290,11 @@ struct Frame {
 
 /// Render HTML as plain text per §4.3.3.
 pub fn html_to_text(html: &str) -> HtmlText {
-    let (tree, truncated) = parse_html(html);
+    let Parsed {
+        tree,
+        truncated,
+        cut,
+    } = parse_html(html);
     let mut r = Renderer::new();
     let mut hidden_content = false;
     let mut frames = vec![Frame {
@@ -2080,7 +2326,8 @@ pub fn html_to_text(html: &str) -> HtmlText {
                     continue;
                 }
                 if child_hidden(None) {
-                    hidden_content |= text.chars().any(|c| !c.is_whitespace());
+                    // U+FFFD (the tokenizer's stand-in for U+0000) never counts.
+                    hidden_content |= text.chars().any(|c| !c.is_whitespace() && c != '\u{FFFD}');
                 } else {
                     r.text(text);
                 }
@@ -2111,7 +2358,8 @@ pub fn html_to_text(html: &str) -> HtmlText {
     }
     HtmlText {
         text: r.finish(),
-        hidden_content,
+        // The cut markup starts with "<", so it always holds hidden content.
+        hidden_content: hidden_content || cut,
         truncated,
     }
 }
@@ -2350,8 +2598,8 @@ mod tests {
             "<div hidden><textarea></div></textarea>SECRET</div>",
             "<div hidden><xmp></div></xmp>SECRET</div>",
             "<div hidden><noframes></div></noframes>SECRET</div>",
-            // An end tag does not close an element across a table, cell, caption,
-            // template, object or marquee.
+            // An end tag does not close an element across a table, cell, caption, object
+            // or marquee (a template start tag ends the readable content).
             "<div style=\"display:none\"><table><tr><td></div>SECRET</td></tr></table></div>",
             "<div hidden><table></div><tr><td>SECRET</td></tr></table></div>",
             "<div hidden><table><caption></div>SECRET</caption></table></div>",
@@ -2375,6 +2623,129 @@ mod tests {
         let out = html_to_text("<p>VISIBLE</p><div hidden><plaintext></div>SECRET<p>AFTER</p>");
         assert_eq!(out.text, "VISIBLE");
         assert!(out.hidden_content);
+    }
+
+    /// §4.3.3: the first start tag token named frameset, select, svg, math, template or
+    /// noscript ends the readable content; it and everything after it are hidden content.
+    #[test]
+    fn cut_tags_end_the_readable_content() {
+        for tag in [
+            "frameset", "select", "svg", "math", "template", "noscript", "SVG",
+        ] {
+            for case in [
+                format!("<p>VISIBLE</p><{tag}>SECRET</{tag}><p>SECRET-AFTER</p>"),
+                format!("<p>VISIBLE</p><{tag}/><p>SECRET-AFTER</p>"),
+                format!("<p>VISIBLE</p><{tag} a=\"b\"><br>"),
+                format!("<head><{tag}></head><body><p>SECRET-AFTER</p>"),
+            ] {
+                let out = html_to_text(&case);
+                assert!(!out.text.contains("SECRET"), "{case}: {:?}", out.text);
+                assert!(out.hidden_content, "{case}");
+                assert!(!out.truncated, "{case}");
+                if case.starts_with("<p>") {
+                    assert_eq!(out.text, "VISIBLE", "{case}");
+                }
+            }
+        }
+        // Only a start tag token cuts: not an end tag, a comment, raw text, RCDATA, an
+        // attribute or a longer name.
+        for case in [
+            "</svg>shown",
+            "<!--<svg>-->shown",
+            "<textarea><svg></textarea>shown",
+            "<style><svg></style>shown",
+            "<script><math></script>shown",
+            "<p title=\"<svg>\">shown</p>",
+            "<svgx>shown</svgx>",
+            "<selection>shown</selection>",
+        ] {
+            let out = html_to_text(case);
+            assert!(out.text.contains("shown"), "{case}: {:?}", out.text);
+            assert!(!out.hidden_content, "{case}");
+        }
+        // Text after the cut is hidden even when no element would have hidden it.
+        let out = html_to_text("<p>a</p><template><p>b</p></template><p>c</p>");
+        assert_eq!(out.text, "a");
+        assert!(out.hidden_content);
+    }
+
+    /// The document mode comes from a DOCTYPE in the plain form: outside quirks mode a
+    /// `<table>` closes an open `<p>`.
+    #[test]
+    fn doctype_sets_the_document_mode() {
+        let page = |doctype: &str| t(&format!("{doctype}<p hidden>x<table><tr><td>CELL</table>"));
+        for doctype in [
+            "<!DOCTYPE html>",
+            "<!doctype HTML >",
+            "<!DOCTYPE html SYSTEM \"about:legacy-compat\">",
+            "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" 'http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd'>",
+            "<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"x\">",
+            "<!-- c -->\n <!DOCTYPE html>",
+            // A processing instruction is a bogus comment, which the initial mode allows.
+            "<?xml version=\"1.0\"?><!DOCTYPE html>",
+        ] {
+            assert_eq!(page(doctype), "CELL", "{doctype}");
+        }
+        for doctype in [
+            "",
+            "<!DOCTYPE>",
+            "<!DOCTYPE htm>",
+            "<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\">",
+            "<!DOCTYPE html PUBLIC \"-//W3O//DTD W3 HTML Strict 3.0//EN//\">",
+            "<!DOCTYPE html SYSTEM \"http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd\">",
+            "<!DOCTYPE html PUBLIC>",
+            "<!DOCTYPE html PUBLIC \"x\" junk>",
+            "<!DOCTYPE html SYSTEM \"a\0b\">",
+            "x<!DOCTYPE html>",
+            "<br><!DOCTYPE html>",
+            "&#65;<!DOCTYPE html>",
+        ] {
+            assert!(!page(doctype).contains("CELL"), "{doctype}");
+        }
+        // Whitespace, a whitespace reference and a comment do not end the initial mode.
+        assert_eq!(page(" &#10;<!--x--><!DOCTYPE html>"), "CELL");
+        // Only the first DOCTYPE counts.
+        assert_eq!(page("<!DOCTYPE foo><!DOCTYPE html>"), "");
+        assert!(!doctype_is_quirks(
+            "<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.01 Frameset//EN\" \"\">"
+        ));
+        assert!(doctype_is_quirks(
+            "<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.0 Frameset//EN\" \"\">"
+        ));
+        assert!(doctype_is_quirks("<!DOCTYPE html PUBLIC \"HTML\">"));
+    }
+
+    /// U+0000: dropped from data-state text, U+FFFD elsewhere, and U+FFFD never counts as
+    /// hidden content.
+    #[test]
+    fn nul_follows_the_tokenizer() {
+        let out = html_to_text("<p>VIS\0IBLE</p><div hidden>\0</div>");
+        assert_eq!(out.text, "VISIBLE");
+        assert!(!out.hidden_content);
+        assert!(!html_to_text("<div hidden><textarea>\0</textarea></div>x").hidden_content);
+        assert!(!html_to_text("<div hidden>&#0;</div>x").hidden_content);
+        assert_eq!(t("<textarea>a\0b</textarea>"), "a\u{FFFD}b");
+        assert_eq!(t("<plaintext>a\0b"), "a\u{FFFD}b");
+        // In a tag or attribute name it is U+FFFD, so `<s\0vg>` is no cut tag.
+        assert_eq!(t("<s\0vg>kept</s\0vg>"), "kept");
+        assert_eq!(
+            t("<a href=\"https://e\0.example.com/\">x</a>"),
+            "x <https://e\u{FFFD}.example.com/>"
+        );
+        assert_eq!(t("<div hid\0den>kept</div>"), "kept");
+    }
+
+    /// A form end tag generates implied end tags first, so a paragraph inside the form
+    /// closes with it.
+    #[test]
+    fn form_end_tag_closes_implied_elements() {
+        assert_eq!(
+            t("<form><p hidden>SECRET</form>VISIBLE-AFTER"),
+            "VISIBLE-AFTER"
+        );
+        // Only implied end tags close: the list stays open, the list item does not.
+        assert_eq!(t("<form><ul><li hidden>SECRET</form>AFTER"), "AFTER");
+        assert_eq!(t("<form><div hidden>SECRET</form>AFTER"), "");
     }
 
     /// §4.3.3: content a browser never renders is hidden content.
