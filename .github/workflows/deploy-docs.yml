@@ -37,7 +37,8 @@ jobs:
 
       - run: node scripts/sync-docs-pages.mjs
 
-      - run: pnpm install --frozen-lockfile
+      # docs is not a member of the root pnpm workspace, so install it on its own.
+      - run: pnpm install --frozen-lockfile --ignore-workspace
         working-directory: docs
 
       - run: pnpm build
