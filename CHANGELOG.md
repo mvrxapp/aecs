@@ -2,15 +2,47 @@
 
 All notable changes to `@mvrx/aecs` and the AECS specifications in this repository.
 Spec release history is also kept in each spec's Versioning section
-([AECS-1 §8](./specs/AECS-1-ai-email-consumption.md#8-versioning),
-[AECS-SDK-1 Appendix C](./specs/AECS-SDK-1-specification.md)).
+([AECS-1 §8](./specs/AECS-1-ai-email-consumption.md#8-versioning)).
 
-## Unreleased — specs and docs
+## Unreleased: AECS-1 1.2.0 draft
+
+Spec-only change. Package code changes are in a separate pull request.
+
+### Changed
+- **AECS-1 is now 1.2.0 (Draft).** 1.1.1 stays the current stable release. Status
+  vocabulary is Draft and Stable; "Final" is retired. The spec is self-contained: the
+  implementation appendices are gone and no implementation is privileged.
+- **Threading and dates are fully defined.** References extraction (§5.2), the RFC 5322
+  date grammar with obsolete zones and two-digit years (§6.1), ordering with nulls last,
+  and `thread.threadIdSource`. `from_email` in the fallback hash is now lowercased (MUST).
+- **Content.** `rawFull` keeps the original octets (`rawFullEncoding`), synthetic message
+  IDs hash those octets, body selection and charset fallback are defined, and `forAI` is
+  derived only from `clean`, counted in code points, with `processing.forAITruncated`.
+- **Security (§7)** is split into producer and consumer requirements: invisible-character
+  removal, an authentication trust rule, algorithm-agile signature fields and a warnings
+  registry.
+- **Conformance (§10)** has named producer, consumer and checker points, each mapped to fixtures.
+
+### Added
+- `content.segments`, a `signals` block and the `security` block (all optional).
+- Companion draft outlines: AECS-ANN-1 (annotations) and AECS-PROFILES-1 (consumer
+  profiles, with `specs/profiles/registry.json`).
+- Conformance fixtures for dates, References extraction, whole messages and the schema,
+  plus a language-neutral driver contract (`specs/conformance/DRIVER.md`).
+
+### Moved
+- **AECS-SDK-1 is retired as a specification.** Its TypeScript SDK and Cloudflare material
+  is now a non-normative guide at `guides/typescript-sdk-and-cloudflare.md`, and the old
+  AECS-1 Appendix C is `guides/storage.md`. The confidence > 0.8 routing gate in the guide
+  is replaced by a typed follow-up question.
+- The 1.1 PDF is removed; a PDF is published with each stable release.
+
+## Earlier unreleased: specs and docs
 
 No package code changes.
 
 ### Added
-- **Storage and indexing guidance.** New informative AECS-1 Appendix C explains how to
+- **Storage and indexing guidance.** New informative storage guidance (then AECS-1 Appendix C, now `guides/storage.md`) explains how to
   store `NormalizedEmail` objects so the common reads touch only small, indexed rows:
   - a hot message row (metadata plus bounded `forAI`), a warm body row (`text`, `clean`),
     cold object storage (`rawFull`, `html`, attachment bytes) and derived side tables

@@ -1,0 +1,14 @@
+{
+  "description": "A UTF-8 reply. rawFull carries the octets as a string, unchanged, CRLF line endings included. threadId comes from In-Reply-To.",
+  "specSection": "AECS-1 §4.3, §5.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogUmVuw6llIDxyZW5lZUBleGFtcGxlLmNvbT4NClN1YmplY3Q6IFJlOiBDYWbDqSBib29raW5nDQpEYXRlOiBNb24sIDI5IEp1biAyMDI2IDA5OjIwOjAwICswODAwDQpNZXNzYWdlLUlEOiA8cjJAZXhhbXBsZS5jb20+DQpJbi1SZXBseS1UbzogPHIxQGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PVVURi04DQoNClNlZSB5b3UgdGhlcmUg4piVDQo="
+  },
+  "expected": {
+    "messageId": "r2@example.com",
+    "rawFullEncoding": "utf8",
+    "threadId": "r1@example.com",
+    "threadIdSource": "in-reply-to",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Renée <renee@example.com>\r\nSubject: Re: Café booking\r\nDate: Mon, 29 Jun 2026 09:20:00 +0800\r\nMessage-ID: <r2@example.com>\r\nIn-Reply-To: <r1@example.com>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee you there ☕\r\n"
+  }
+}

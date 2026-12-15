@@ -3,150 +3,253 @@ title: "4. Field Definitions"
 ---
 
 
+**Absent and null.** A producer MUST represent an unpopulated optional field either by omitting it or by `null`. A consumer MUST treat omission and `null` identically. This applies to every optional property, including objects. Where this document defines a property as an array, a producer that populates it MUST use an array (empty when there is nothing to list), never `null`.
+
 ### 4.1 Top-Level
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `messageId` | string | **Yes** | The value of the `Message-ID` header, normalized (angle brackets stripped). When the header is absent or invalid ([§5.1](/aecs/specs/aecs-1/07-threading-algorithm/#51-validity-of-a-message-id)), implementations MUST assign a synthetic ID per [§4.1.1](/aecs/specs/aecs-1/06-field-definitions/#411-synthetic-messageid). Unique per message. |
-| `threadId` | string | **Yes** | Stable conversation identifier. Calculated deterministically — see [Section 5](/aecs/specs/aecs-1/07-threading-algorithm/). |
-| `metadata` | object | No | Parsed header fields. |
-| `content` | object | No | Message body at multiple processing levels. |
-| `thread` | object | No | Threading position and header chain. |
-| `attachments` | array | No | Metadata for each MIME attachment. Empty array if none. |
-| `processing` | object | No | Normalization provenance. |
+| `messageId` | string | **Yes** | The `Message-ID` header, normalised per [§5.1](/aecs/specs/aecs-1/07-threading/#51-validity-of-a-message-id). When the header is absent or not valid, a synthetic ID per [§4.1.1](/aecs/specs/aecs-1/06-field-definitions/#411-synthetic-messageid). |
+| `threadId` | string | **Yes** | Conversation identifier, derived per [§5](/aecs/specs/aecs-1/07-threading/). |
+| `metadata` | object | No | Parsed header fields ([§4.2](/aecs/specs/aecs-1/06-field-definitions/#42-metadata)). |
+| `content` | object | No | The body at several processing levels ([§4.3](/aecs/specs/aecs-1/06-field-definitions/#43-content)). |
+| `thread` | object | No | Threading headers and position ([§4.4](/aecs/specs/aecs-1/06-field-definitions/#44-thread)). |
+| `attachments` | array | No | One entry per attachment ([§4.5](/aecs/specs/aecs-1/06-field-definitions/#45-attachments)). |
+| `processing` | object | No | How this object was produced ([§4.6](/aecs/specs/aecs-1/06-field-definitions/#46-processing)). |
+| `signals` | object | No | Deterministic facts for decision logic ([§4.7](/aecs/specs/aecs-1/06-field-definitions/#47-signals)). |
+| `security` | object | No | Verified security facts ([§4.8](/aecs/specs/aecs-1/06-field-definitions/#48-security)). |
+
+**Identity scope.** `messageId` and `threadId` are chosen or influenced by the sender. They are not globally unique, and a `threadId` is meaningful only within one mailbox. The same `messageId` can legitimately arrive in several mailboxes, and two different messages can carry the same `messageId`. A consumer MUST NOT use either value alone as a global key, and SHOULD treat a second arrival of a `messageId` with different content as a conflict to keep, not a duplicate to drop.
 
 #### 4.1.1 Synthetic `messageId`
 
-When the `Message-ID` header is absent or not valid ([§5.1](/aecs/specs/aecs-1/07-threading-algorithm/#51-validity-of-a-message-id)), implementations MUST still
-produce a non-null `messageId`. It MUST be deterministic: the same source message MUST
-always yield the same ID.
+When the `Message-ID` header is absent or not valid, a producer MUST still produce a non-null `messageId`. It MUST be deterministic: the same source message MUST always yield the same ID, and the producer SHOULD add `message-id-synthesized` to `processing.warnings`.
 
-When the complete original message is available, the RECOMMENDED form is:
+When the original message octets are available, the RECOMMENDED form is:
 
 ```
 generated-{prefix}@aecs.local
 ```
 
-where `{prefix}` is the first 32 characters of the lowercase hex SHA-256 digest of the
-message's original octets (the same bytes represented by `content.rawFull` when
-populated).
+where `{prefix}` is the first 32 characters of the lowercase hex SHA-256 digest of the original message octets (the octets represented by `content.rawFull`, [§4.3](/aecs/specs/aecs-1/06-field-definitions/#43-content)). The digest is computed over octets, never over a decoded string. Producers without the original octets MUST document their deterministic scheme. A synthetic ID MUST NOT be used when a valid `Message-ID` header is present.
 
-Implementations that normalize without access to full message octets MUST document their
-deterministic scheme. A synthetic ID MUST NOT be used when a valid `Message-ID` header is
-present.
-
----
+A sender can write a `Message-ID` header that looks synthetic. Consumers MUST NOT infer that an ID was synthesised from its form; `processing.warnings` is the only signal.
 
 ### 4.2 `metadata`
 
 | Field | Type | Description |
 |---|---|---|
-| `metadata.from` | Address | Parsed `From` header. |
-| `metadata.to` | Address[] | Parsed `To` header recipients. |
-| `metadata.cc` | Address[] | Parsed `CC` header recipients. |
-| `metadata.bcc` | Address[] | Parsed `BCC` header. Typically absent from received messages. |
-| `metadata.subject` | string \| null | Decoded `Subject` header value. |
-| `metadata.date` | string \| null | `Date` header value normalized to ISO 8601 UTC. `null` if the header is absent or unparseable — see [§6](/aecs/specs/aecs-1/08-timestamps/). |
-| `metadata.timestamp` | number \| null | Unix epoch (seconds, UTC). Parsed from `metadata.date`; `null` under the same conditions as `metadata.date` — see [§6](/aecs/specs/aecs-1/08-timestamps/). |
+| `from` | Address \| null | The first mailbox in the `From` header. |
+| `sender` | Address \| null | The `Sender` header. |
+| `replyTo` | Address[] | The `Reply-To` header. Empty when absent. |
+| `to` | Address[] | The `To` header. |
+| `cc` | Address[] | The `Cc` header. |
+| `bcc` | Address[] | The `Bcc` header, which received messages usually lack. See [§7](/aecs/specs/aecs-1/09-security-considerations/). |
+| `subject` | string \| null | The `Subject` header, decoded. |
+| `date` | string \| null | The `Date` header as ISO 8601 UTC ([§6](/aecs/specs/aecs-1/08-timestamps/)). |
+| `timestamp` | integer \| null | `date` as Unix epoch seconds ([§6](/aecs/specs/aecs-1/08-timestamps/)). |
+| `receivedAt` | string \| null | When the system of record received the message ([§6.2](/aecs/specs/aecs-1/08-timestamps/#62-receivedat)). |
+| `autoSubmitted` | string \| null | The `Auto-Submitted` header value (RFC 3834) before any `;`, trimmed and lowercased. |
+| `listId` | string \| null | The identifier inside the angle brackets of the `List-Id` header (RFC 2919). |
 
-**Address object:**
-```json
-{ "name": "Alice Smith", "email": "alice@example.com" }
-```
-`name` is `null` when no display name is present.
+**Address object:** `{ "name": string | null, "email": string }`. `email` is the addr-spec with angle brackets and display name removed. `name` is the decoded display name, or `null` when there is none.
 
----
+Header rules:
+
+- Encoded words (RFC 2047) and raw UTF-8 header values (RFC 6532) MUST be decoded to Unicode.
+- When a header that RFC 5322 allows only once (`From`, `Sender`, `Reply-To`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References`) occurs more than once, a producer MUST use the first occurrence and MUST add `duplicate-header` to `processing.warnings`.
+- Group syntax (`Team: a@example.com, b@example.com;`) is flattened into its member addresses. An empty group contributes nothing.
+- When `From` lists several mailboxes, `from` is the first. A consumer that needs all authors reads `rawFull`.
+- `autoSubmitted`, `listId`, `replyTo` and `sender` are sender-asserted, like every header. They are useful for routing and loop prevention ([§7.2](/aecs/specs/aecs-1/09-security-considerations/#72-consumer-requirements)) and carry no trust.
 
 ### 4.3 `content`
 
-The content object provides the same message body at six processing levels. Implementations SHOULD populate all levels they are capable of producing. Fields the implementation cannot produce MUST be `null`.
+The same body at several levels. A producer SHOULD populate every level it can. Levels it cannot produce are absent or `null`.
 
 | Field | Description |
 |---|---|
-| `content.rawFull` | Complete original RFC 5322 message — all headers, MIME parts, encodings, exactly as received. Suitable for archival and re-parsing. |
-| `content.raw` | The decoded message body, headers excluded. Quoted reply history and signatures are **retained**; no cleanup is applied. This is the bounded, full-body fallback for consumers that cannot use `rawFull`. |
-| `content.html` | HTML rendition of the latest message content. `null` if the message has no HTML part. |
-| `content.text` | Plain text rendition of the latest message content, decoded from any transfer encoding. |
-| `content.clean` | Plain text with quoted reply history and email signatures removed using heuristic detection, subject to the preservation rules in [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation). Quoted lines directly above an authored line MAY be kept as context. |
-| `content.forAI` | Derived from `clean`. Additionally: whitespace normalised, inline image references removed, forwarded-message headers collapsed to a single summary line. It MUST NOT remove authored lines that `clean` kept, except by truncation to a configured limit, which MUST be marked in the output (for example `[truncated]`). This is the field AI consumers SHOULD use as their primary input. |
+| `rawFull` | The complete original message: headers, MIME structure and encodings, exactly as received. |
+| `rawFullEncoding` | How `rawFull` carries the octets: `"utf8"` or `"base64"`. Absent or `null` means `"utf8"`. |
+| `raw` | **Deprecated; to be removed in 2.0.** The selected body part after transfer and charset decoding, before line-ending normalisation or HTML conversion. Quoted history is retained. |
+| `html` | The HTML body ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)), decoded to Unicode and otherwise unaltered. `null` when the message has no HTML body. |
+| `text` | The plain-text body ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)), decoded, with LF line endings. Quoted history and signatures are retained. |
+| `clean` | `text` with quoted history and signatures removed under [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation). |
+| `forAI` | A bounded rendering of `clean` for model input ([§4.3.4](/aecs/specs/aecs-1/06-field-definitions/#434-forai)). |
+| `segments` | `clean` as an ordered list of typed segments ([§4.3.5](/aecs/specs/aecs-1/06-field-definitions/#435-segments)). |
 
-Consumers preferring minimal context window usage should use `content.forAI`. Consumers requiring fidelity to the original should use `content.rawFull`.
+**`rawFull` fidelity.** `rawFull` represents the original message octets. If the octets are valid UTF-8, `rawFull` MAY carry them as a JSON string and `rawFullEncoding` is `"utf8"` or absent. Otherwise `rawFull` MUST be the base64 encoding (RFC 4648 §4) of the octets and `rawFullEncoding` MUST be `"base64"`. A producer MUST NOT decode `rawFull` with replacement characters, re-encode it or normalise its line endings.
 
-`clean` and `forAI` are lossy by design: they trade context for size, and their heuristics can be wrong. A consumer that acts on the body (classifying, routing, replying or deciding) SHOULD keep `text` or `raw` available as a fallback, and SHOULD use it when `processing.cleanFallback` is `true` or when `forAI` is much shorter than the task needs. A smaller `forAI` is only a saving if it still holds the evidence the task depends on.
+**Choosing a level.** `forAI` is the RECOMMENDED primary input for a model. `clean` and `forAI` are lossy by design: cleanup heuristics can be wrong, and `forAI` can be cut to a limit. A consumer that acts on the body (classifying, routing, replying or deciding) SHOULD keep `text` available, and SHOULD use it when `processing.cleanFallback` or `processing.forAITruncated` is `true` and the removed part may hold the evidence the task depends on.
 
 #### 4.3.1 Content Preservation
 
-These rules define what cleanup may remove when producing `clean` from `text`. They apply to every implementation that populates `clean`, whatever heuristics it uses. Each line of `text` falls into one of these kinds:
+These rules define what cleanup may remove when producing `clean` from `text`. They apply whatever heuristics an implementation uses. Each line of `text` is one of these kinds:
 
 | Kind | Definition |
 |---|---|
 | Quoted line | A line whose first non-whitespace character is `>`. |
 | Attribution line | A line that introduces quoted text, such as `On <date>, <name> wrote:`, including that attribution when the sending client wraps it onto a second line ending in `wrote:`. |
-| Unprefixed history | Everything from an unprefixed history marker to the end of `text`. The markers are an `Original Message` separator line (for example `-----Original Message-----`), or a reply/forward header block: a line starting `From:` followed within five lines by a line starting `Sent:`, `Date:`, `To:` or `Subject:`. A divider line directly above such a header block belongs to the history. A header block directly below a forwarded-message marker (for example `---------- Forwarded message ---------` or `Begin forwarded message:`) is **not** history: it introduces forwarded content, which is authored content for this rule set. |
+| Unprefixed history | Everything from an unprefixed history marker to the end of `text`. The markers are an `Original Message` separator line (for example `-----Original Message-----`), or a reply or forward header block: a line starting `From:` followed within five lines by a line starting `Sent:`, `Date:`, `To:` or `Subject:`. A divider line directly above such a header block belongs to the history. A header block directly below a forwarded-message marker (for example `---------- Forwarded message ---------` or `Begin forwarded message:`) is **not** history: it introduces forwarded content, which counts as authored for these rules. |
 | Signature block | A short trailing block that starts at a signature marker: the RFC 3676 delimiter `-- `, a mobile-client line such as `Sent from my iPhone`, a confidentiality disclaimer, or a closing salutation. |
 | Authored line | Any non-blank line that is none of the above. |
 
 Rules:
 
-1. Cleanup MUST NOT remove an authored line. This includes authored lines that appear below or between quoted lines (bottom-posted and inline replies).
+1. Cleanup MUST NOT remove an authored line. This includes authored lines below or between quoted lines (bottom-posted and inline replies).
 2. Cleanup MAY remove attribution lines, unprefixed history, and quoted lines that follow the last authored line.
-3. Quoted lines that come before an authored line SHOULD be kept as context, because an answer like "No." means nothing without its question. An implementation MAY bound this context (the reference implementation keeps the last three quoted lines above each authored line), and MUST replace lines it drops with a visible marker such as `> [5 quoted lines omitted]`.
-4. A divider line on its own (a line made only of `_`, `-`, `=`, `*` or similar characters) MUST NOT be treated as the start of quoted history. Newsletters and notifications use dividers between sections.
-5. A signature block MUST be trailing. An implementation SHOULD NOT treat a block longer than about 10 non-empty lines (15 for a confidentiality disclaimer) as a signature: when more text follows a marker than that, the marker is a lookalike and the text is kept.
-6. If `text` is non-empty and cleanup would leave `clean` empty, `clean` MUST instead equal `text`, and `processing.cleanFallback` SHOULD be set to `true`.
+3. Quoted lines that come before an authored line SHOULD be kept as context, because an answer like "No." means nothing without its question. An implementation MAY bound this context, and MUST replace lines it drops with a visible omission marker such as `> [5 quoted lines omitted]`.
+4. A divider line on its own (a line made only of `_`, `-`, `=`, `*` or similar characters) MUST NOT be treated as the start of quoted history.
+5. A signature block MUST be trailing. An implementation SHOULD NOT treat a block of more than 10 non-empty lines (15 for a confidentiality disclaimer) as a signature: when more text follows a marker than that, the marker is a lookalike and the text is kept.
+6. If `text` is non-empty and cleanup would leave `clean` empty, `clean` MUST instead equal `text`, and `processing.cleanFallback` MUST be `true`.
 
-These rules are tested by the content-preservation fixtures in [`specs/conformance/content/`](./conformance/content/) ([§10](/aecs/specs/aecs-1/12-conformance/)).
+The markers above are English-language patterns. Clients in other languages use other wording; when an implementation is unsure whether a line is history, it MUST keep the line. The fixtures in `specs/conformance/content/` are the normative minimum for these rules.
 
----
+#### 4.3.2 Body Selection
+
+A producer that parses MIME MUST select the body as follows. A **text leaf** is a `text/plain` or `text/html` part whose `Content-Disposition` is not `attachment` and which has no filename.
+
+1. Walk the MIME tree depth-first, in order.
+2. In `multipart/alternative`, select the alternative that contains a non-empty `text/plain` text leaf, searching nested multiparts. If there is none, select the alternative that contains a `text/html` text leaf. Unselected `text/plain` and `text/html` alternatives are neither body nor attachments. Any other unselected alternative (for example `text/calendar`) is an attachment.
+3. In `multipart/signed`, process only the first part. The signature part is not an attachment; a producer that verifies it records the result in `security.signatures` ([§4.8](/aecs/specs/aecs-1/06-field-definitions/#48-security)).
+4. In any other multipart, process the parts in order. Every text leaf is part of the body, in order, separated by one blank line.
+5. Every other leaf is an attachment ([§4.5](/aecs/specs/aecs-1/06-field-definitions/#45-attachments)), including `message/rfc822` (not descended into), `text/calendar`, `application/ms-tnef`, and encrypted content the producer does not decrypt (`multipart/encrypted`, `application/pkcs7-mime`).
+6. A message with no MIME structure is a single `text/plain` leaf.
+
+`content.text` is built from the selected text leaves. A selected `text/html` leaf contributes its text rendering ([§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html)). `processing.textSource` is `"text/html"` when any selected leaf is HTML, otherwise `"text/plain"`. `content.html` is the selected `text/html` leaf or, when `text/plain` was selected, its `text/html` alternative; otherwise `null`.
+
+When no text leaf is selected (for example an encrypted body the producer does not decrypt), `text`, `clean`, `forAI` and `segments` are absent or `null`, and the producer MUST add `opaque-body` to `processing.warnings`. A producer that decrypts MUST record that in `security.encryption`.
+
+Decoding:
+
+- Transfer encodings (`base64`, `quoted-printable`) MUST be decoded.
+- Charset labels MUST be resolved with the WHATWG Encoding Standard. A text leaf with no charset is decoded as UTF-8; if its octets are not valid UTF-8, it is decoded as `windows-1252`. Undecodable octets become U+FFFD, and the producer MUST add `charset-fallback` to `processing.warnings` whenever a fallback or replacement was used.
+- `format=flowed` text (RFC 3676) SHOULD be unflowed before the line rules in [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) apply.
+- When the MIME structure is malformed, a producer MUST either produce an object from what it can determine, adding `malformed-mime` to `processing.warnings`, or fail. It MUST NOT guess silently.
+- When a producer stops reading the body at a size limit, it MUST add `body-truncated` to `processing.warnings`.
+
+#### 4.3.3 Deriving Text from HTML
+
+When `text` is derived from HTML:
+
+- Content of `<head>`, `<title>`, `<style>`, `<script>`, `<template>`, comments, and elements with the `hidden` attribute MUST NOT appear in `text`, `clean`, `forAI` or `segments`.
+- Content hidden by inline style (`display:none`, `visibility:hidden`, `font-size:0`, `opacity:0`) SHOULD be removed. When a producer removes or detects such content, it SHOULD add `hidden-content` to `processing.warnings`.
+- `<blockquote>` content MUST become lines prefixed with `> `, so that [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) applies.
+- Block elements and `<br>` become line breaks. Character references are decoded.
+- A link whose visible text differs from its `http` or `https` target SHOULD be rendered as `text <url>`. Producers MUST NOT fetch link targets.
+
+`content.html` itself is never altered by these rules.
+
+#### 4.3.4 `forAI`
+
+`forAI` MUST contain only text derived from `clean`. It MUST NOT contain wrapper delimiters, metadata lines, attachment-derived text or any other added material, except:
+
+- whitespace normalised (runs of blank lines collapsed, trailing whitespace removed);
+- a forwarded-message header block collapsed to one summary line beginning `[Forwarded message`;
+- inline image placeholders (for example `[cid:image001.png@...]`) removed or replaced by `[image: {filename}]`;
+- the truncation marker below.
+
+Wrapping content for a particular model or prompt is a rendering step outside the stored object ([§7.2](/aecs/specs/aecs-1/09-security-considerations/#72-consumer-requirements)).
+
+**Truncation.** Length limits are counted in Unicode code points, and a producer chooses its own limit; this document sets no default. Truncation MUST NOT split a code point or remove an authored line except by the cut itself. When a producer cuts `forAI`, it MUST set `processing.forAITruncated` to `true` and MUST place the line `[truncated]` at each cut point. A producer SHOULD reduce content in this order: quoted context kept under [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) rule 3; then forwarded content beyond its start; then the middle of the remaining authored text, keeping its beginning and end. Consumers MUST rely on `processing.forAITruncated` to detect truncation, because a sender can type `[truncated]`.
+
+**Invisible characters.** In `clean`, `forAI` and `segments`, a producer MUST remove Unicode Tag characters (U+E0000 to U+E007F) except inside a well-formed emoji tag sequence. It SHOULD remove bidirectional controls (U+202A to U+202E, U+2066 to U+2069) and U+200B, U+2060 and U+FEFF. It MUST NOT remove U+200C or U+200D, which some scripts and emoji need. `text` remains a faithful decoding.
+
+#### 4.3.5 `segments`
+
+`segments` gives `clean` as an ordered list of typed parts, so a consumer can address the sender's own words, the quoted lines they answer and forwarded material separately. Each segment is `{ "id": string, "kind": string, "text": string }`.
+
+- **Partition.** Every line of `clean` (split on LF) belongs to exactly one segment, in order. Consecutive lines of the same kind form one segment. Blank lines join the preceding segment; leading blank lines join the first. `text` is the segment's lines joined by LF. The `text` values joined by LF MUST equal `clean`.
+- **Kinds.** `authored`; `quoted-context` (quoted lines kept under [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) rule 3, with their `>` prefixes, and any kept attribution line); `forwarded` (the forwarded-message marker line and every line after it); `omission-marker` (a line that stands for dropped lines). Consumers MUST treat an unknown kind as `authored`.
+- **Ids.** `id` is `s` followed by the segment's 0-based index in decimal (`s0`, `s1`).
+- When `clean` is empty, `segments` is `[]`. When `processing.cleanFallback` is `true`, `segments` is absent or `null`.
+
+An **evidence reference** to a segment is `{messageId}#{id}`. Because a `messageId` can contain `#`, a consumer splits on the last `#`. A reference is valid only for objects with the same `processing.producer` and `processing.specVersion`.
 
 ### 4.4 `thread`
 
 | Field | Type | Description |
 |---|---|---|
-| `thread.position` | number \| null | Position of this message within the conversation, ordered by ascending `metadata.timestamp` (the `Date` header value — see note below), where `0` = earliest. `null` when the implementation cannot determine position without loading the rest of the thread (see below). |
-| `thread.inReplyTo` | string \| null | The raw value of the `In-Reply-To` header (Message-ID, angle brackets stripped). |
-| `thread.references` | string[] | Ordered list of Message-IDs from the `References` header, earliest first. |
+| `position` | integer \| null | Position of this message within its thread, `0` being earliest ([§6.3](/aecs/specs/aecs-1/08-timestamps/#63-ordering)). |
+| `inReplyTo` | string \| null | The first Message-ID extracted from `In-Reply-To` ([§5.2](/aecs/specs/aecs-1/07-threading/#52-extracting-message-ids)). |
+| `references` | string[] | Every Message-ID extracted from `References`, in order, valid or not. |
+| `threadIdSource` | string \| null | Which rule produced `threadId`: `references`, `in-reply-to`, `message-id` or `fallback` ([§5.3](/aecs/specs/aecs-1/07-threading/#53-algorithm)). |
 
-**On `thread.position`:**
-
-- `thread.position` cannot be computed from a single message — it requires knowing every
-  other message in the thread. An implementation normalizing one message in isolation
-  (e.g. as it arrives) MUST set `thread.position` to `null`; it MUST only be populated once
-  the full set of messages sharing a `threadId` is available and sorted.
-- The ordering key is `metadata.timestamp` (i.e. the sender-supplied `Date` header),
-  **not** the order in which an implementation received or processed each message.
-  These are different orderings whenever mail is delayed, backdated, or a sender's clock is
-  skewed — and per [§7](/aecs/specs/aecs-1/09-security-considerations/), `Date` is sender-controlled, untrusted input. Implementations that
-  need true receipt/processing order for robustness against clock skew or spoofing SHOULD
-  use `processing.processedAt` ([§4.6](/aecs/specs/aecs-1/06-field-definitions/#46-processing)) for that purpose instead of `thread.position`.
-- Ties (two messages with identical `metadata.timestamp`) MAY be broken by `messageId`
-  string comparison for a stable, deterministic sort; this spec does not mandate a specific
-  tiebreak beyond requiring one to exist so position assignment is reproducible.
-
----
+`position` cannot be computed from one message. A producer normalising a message in isolation MUST set it to `null`, and MUST populate it only from the complete, sorted set of messages sharing a `threadId`.
 
 ### 4.5 `attachments`
 
-Each element in the `attachments` array describes one MIME attachment.
+Each element describes one attachment ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)). Attachment bytes are not part of `NormalizedEmail`.
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string \| null | Optional stable identifier for this attachment within the message. RECOMMENDED derivation: `` `${messageId}:${index}` `` where `index` is the attachment's 0-based position in MIME order. Implementations that don't populate this MUST use `null`, not a random value that would change between normalizations of the same message. |
-| `filename` | string | Decoded filename from `Content-Disposition` or `Content-Type` `name` parameter. |
-| `contentType` | string | MIME type (e.g. `application/pdf`). |
-| `size` | number | Size in bytes. |
-| `cid` | string \| null | Content-ID for inline attachments (`Content-ID` header, angle brackets stripped). `null` for non-inline attachments. |
-
-Attachment binary content is not included in `NormalizedEmail`. Implementations store and reference it separately.
-
----
+| `id` | string \| null | Stable identifier. RECOMMENDED: `{messageId}:{index}`, where `index` is the 0-based position among attachments in depth-first MIME order. A producer that does not populate it uses `null`, never a random value. |
+| `filename` | string | The decoded filename (RFC 2231 and RFC 2047 decoded) from `Content-Disposition` or the `Content-Type` `name` parameter. The empty string when the part has none; a producer MUST NOT invent one. |
+| `contentType` | string | The MIME type, lowercased, without parameters. |
+| `size` | integer | Size in octets after transfer decoding. |
+| `cid` | string \| null | The `Content-ID` header, angle brackets stripped. `null` when absent. |
 
 ### 4.6 `processing`
 
 | Field | Type | Description |
 |---|---|---|
-| `processing.processedAt` | string | ISO 8601 UTC timestamp of when this normalization was produced. |
-| `processing.specVersion` | string | The AECS version used (e.g. `"1.1"`). |
-| `processing.cleanFallback` | boolean | Optional. `true` when cleanup would have emptied a non-empty body, so `content.clean` holds `text` instead ([§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) rule 6). Omitted or `false` otherwise. |
+| `processedAt` | string | When this object was produced, ISO 8601 UTC. It is not a receipt time ([§6.2](/aecs/specs/aecs-1/08-timestamps/#62-receivedat)). |
+| `specVersion` | string | The AECS-1 MAJOR.MINOR version followed (for example `"1.2"`). REQUIRED when `processing` is present. |
+| `producer` | object | RECOMMENDED. `{ "name": string, "version": string }` of the implementation that produced the object. |
+| `textSource` | string \| null | `"text/plain"` or `"text/html"` ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)). |
+| `cleanFallback` | boolean | `true` when `clean` holds `text` under [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) rule 6. |
+| `forAITruncated` | boolean | `true` when `forAI` was cut ([§4.3.4](/aecs/specs/aecs-1/06-field-definitions/#434-forai)). |
+| `warnings` | string[] | Conditions met while producing the object. |
+
+Registered warnings:
+
+| Warning | Meaning |
+|---|---|
+| `message-id-synthesized` | `messageId` is synthetic ([§4.1.1](/aecs/specs/aecs-1/06-field-definitions/#411-synthetic-messageid)). |
+| `date-unparseable` | A `Date` header was present but unparseable ([§6.1](/aecs/specs/aecs-1/08-timestamps/#61-date-header-parsing)). |
+| `duplicate-header` | A single-instance header occurred more than once ([§4.2](/aecs/specs/aecs-1/06-field-definitions/#42-metadata)). |
+| `charset-fallback` | A charset fallback or replacement character was used ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)). |
+| `malformed-mime` | The MIME structure was malformed ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)). |
+| `body-truncated` | The producer stopped reading the body at a size limit. |
+| `opaque-body` | No text body could be selected, for example undecrypted content. |
+| `hidden-content` | HTML contained content hidden from a human reader ([§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html)). |
+| `alternative-mismatch` | `text/plain` and `text/html` alternatives differ materially in visible text ([§7.1](/aecs/specs/aecs-1/09-security-considerations/#71-producer-requirements)). |
+
+Other warnings MUST use the `x_` prefix ([§9](/aecs/specs/aecs-1/11-extensibility/)). Consumers MUST ignore warnings they do not recognise.
+
+### 4.7 `signals`
+
+`signals` holds facts that a decision model, rules engine or small model would otherwise have to work out. Every value MUST be computable from the object alone, without a model, network call or mailbox state. A producer that cannot determine a value omits it; it MUST NOT guess. Model outputs (classifications, scores, summaries) are not signals; they belong in a separate annotation record ([Appendix B](/aecs/specs/aecs-1/14-appendix-b-companion-documents-and-implementations-informative/)).
+
+| Field | Type | Derivation |
+|---|---|---|
+| `isReply` | boolean | `thread.inReplyTo` is non-null or `thread.references` is non-empty. |
+| `isForward` | boolean | `content.segments` contains a `forwarded` segment, or `clean` contains a forwarded-message marker. |
+| `hasListUnsubscribe` | boolean | A `List-Unsubscribe` header (RFC 2369) is present. |
+
+Signals derived from headers are as sender-controlled as the headers.
+
+### 4.8 `security`
+
+`security` records security facts about the source message that the producer, or a trusted boundary it relies on, has established. It is OPTIONAL, and AECS-1 does not define how verification is done. The block is algorithm-agile: new algorithms, including post-quantum and hybrid ones, appear as new identifier values with no change to this document.
+
+| Field | Type | Description |
+|---|---|---|
+| `verifiedAt` | string \| null | When the facts were established, ISO 8601 UTC. |
+| `verifier` | string \| null | The authserv-id (RFC 8601) of the boundary that established them. |
+| `sourceDigest` | object \| null | `{ "alg", "value" }`: a digest over exactly the octets `rawFull` holds or would hold. `alg` is a name from the IANA Named Information Hash Algorithm registry (for example `"sha-256"`); `value` is lowercase hex. |
+| `authResults` | array | `{ "method", "result", "algorithm"?, "properties"? }` per result. `method` and `result` use RFC 8601 names; `properties` holds RFC 8601 property values such as `header.d` or `smtp.mailfrom`. |
+| `signatures` | array | Message-level signatures: `{ "format": "smime" \| "openpgp", "result", "algorithm"?, "signer"?, "keyFingerprint"? }`. `result` is an RFC 8601 result name or `"unverified"`. |
+| `encryption` | object \| null | `{ "wasEncrypted": boolean, "format"?, "decrypted"?, "algorithm"? }`. |
+
+**Trust rule.** A producer MUST NOT populate `security` from `Authentication-Results`, `ARC-Authentication-Results` or any other header or content present in the message as received, unless the field was added by an authentication boundary the producer trusts (an authserv-id within its own administrative domain, including a mailbox provider it relies on) and that boundary removes inbound fields bearing its authserv-id, or the producer can otherwise tell that the field was added by that boundary. Results the producer verified itself MAY be recorded. Untrusted claims are omitted, never recorded with a lower trust marking.
+
+**Algorithm identifiers.** Every algorithm is an object `{ "registry": string, "id": string }`. Registries defined here: `"dkim"` (the DKIM `a=` value, for example `"ed25519-sha256"`), `"openpgp-pk"` (an IANA OpenPGP Public Key Algorithms value, as a decimal string) and `"oid"` (a dotted-decimal ASN.1 object identifier, for S/MIME and X.509). Other registries MUST use the `x_` prefix. A producer or consumer MUST NOT reject, drop or rewrite an identifier it does not recognise; a consumer MUST treat its assurance as unknown, neither passed nor failed. A composite or hybrid algorithm is recorded under its single composite identifier when the source protocol defines one; independent signatures are separate entries.
+
+Further rules:
+
+- A DKIM `pass` does not authenticate `metadata.from`. Only an aligned DMARC `pass` does.
+- `security` holds fingerprints, never keys, certificates or raw signatures.
+- Every value is a statement made at `verifiedAt`. Results can change after key rotation or algorithm withdrawal.
+- Nothing in `security` is copied into any `content` level.
 
 ---

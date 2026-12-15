@@ -3,40 +3,51 @@ title: "10. Conformance"
 ---
 
 
-Requiredness is stated throughout this document as it comes up ([§2](/aecs/specs/aecs-1/04-core-principles/), [§4](/aecs/specs/aecs-1/06-field-definitions/), [§5](/aecs/specs/aecs-1/07-threading-algorithm/), [§6](/aecs/specs/aecs-1/08-timestamps/)). This
-section collects it into one checklist. An implementation is **AECS-1-conformant** if and
-only if it satisfies every point below:
+An implementation claims one or more of these profiles. A threading-only library can claim Core producer alone. Each point has a stable identifier for test suites and implementation notes. Fixtures are in `specs/conformance/`.
 
-1. Every produced object has non-null `messageId` and `threadId` ([§4.1](/aecs/specs/aecs-1/06-field-definitions/#41-top-level)) — these are the only
-   two fields this spec requires to always be present and non-null. When no valid
-   `Message-ID` header exists, `messageId` MUST be synthetic per [§4.1.1](/aecs/specs/aecs-1/06-field-definitions/#411-synthetic-messageid).
-2. Producers SHOULD represent unpopulated optional fields as explicit `null` (or, for
-   `attachments`, an empty array). A conformant consumer MUST treat an omitted field and an
-   explicit `null` identically ([§2](/aecs/specs/aecs-1/04-core-principles/), [§4.1](/aecs/specs/aecs-1/06-field-definitions/#41-top-level)).
-3. `threadId` is computed using the exact algorithm in [§5.2](/aecs/specs/aecs-1/07-threading-algorithm/#52-algorithm), including the validity
-   definition in [§5.1](/aecs/specs/aecs-1/07-threading-algorithm/#51-validity-of-a-message-id) and the encoding rules in [§5.4](/aecs/specs/aecs-1/07-threading-algorithm/#54-encoding-for-the-fallback-hash-rule-4) for the fallback hash — not an
-   approximation that happens to agree on common-case input.
-4. `thread.position` is `null` unless computed from a fully-available, timestamp-sorted
-   thread per [§4.4](/aecs/specs/aecs-1/06-field-definitions/#44-thread) — never a value guessed from a single message.
-5. All timestamps satisfy [§6](/aecs/specs/aecs-1/08-timestamps/) exactly: UTC, ISO 8601 with explicit offset, Unix epoch
-   seconds, and `null`-not-guessed when the source `Date` header is absent or unparseable.
-6. Unknown/custom fields are namespaced per [§9](/aecs/specs/aecs-1/11-extensibility/) when producing, and ignored (not an error,
-   not a validation failure) when consuming.
-7. `content.rawFull`, if populated, is byte-faithful to the original message — conformance
-   does not require populating it ([§2](/aecs/specs/aecs-1/04-core-principles/)'s "flexible by design"), but if present it MUST NOT be
-   normalized, re-encoded, or otherwise altered from the source.
-8. `content.clean`, if populated, follows the preservation rules in [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation): no authored line
-   removed, no divider treated as a quote boundary, and never empty when `text` is non-empty.
-   `content.forAI`, if populated, removes no authored line that `clean` kept, except by
-   marked truncation.
-9. `content.raw`, if populated, retains quoted reply history ([§4.3](/aecs/specs/aecs-1/06-field-definitions/#43-content)).
+### 10.1 Core Producer
 
-A conformant implementation is NOT required to populate every `content.*` level ([§4.3](/aecs/specs/aecs-1/06-field-definitions/#43-content)
-already says implementations SHOULD populate what they're capable of, not MUST populate
-all) — the bar is that *whatever* is populated follows the rules above, not that everything
-is populated. See [`specs/conformance/`](./conformance/) for machine-checkable fixtures
-covering points 3–5 and 8 (`content/`: each fixture lists lines `clean` and `forAI` must keep
-or must drop), and [`specs/schema/normalized-email.schema.json`](./schema/normalized-email.schema.json)
-for a JSON Schema covering points 1, 2, and 6 (shape and nullability).
+- **AECS1-P1** Every object has non-null `messageId` and `threadId`; a synthetic `messageId` follows [§4.1.1](/aecs/specs/aecs-1/06-field-definitions/#411-synthetic-messageid).
+- **AECS1-P2** `threadId` follows [§5](/aecs/specs/aecs-1/07-threading/) exactly, including validity, `References` extraction and the fallback encoding, and `thread.threadIdSource` when populated names the rule used.
+- **AECS1-P3** Timestamps follow [§6](/aecs/specs/aecs-1/08-timestamps/): UTC, `Z` suffix, second precision, the [§6.1](/aecs/specs/aecs-1/08-timestamps/#61-date-header-parsing) grammar, and `null` rather than a guess.
+- **AECS1-P4** `thread.position` is `null` unless computed from the complete thread, ordered per [§6.3](/aecs/specs/aecs-1/08-timestamps/#63-ordering).
+- **AECS1-P5** `content.rawFull`, if populated, is octet-faithful, with `rawFullEncoding` per [§4.3](/aecs/specs/aecs-1/06-field-definitions/#43-content).
+- **AECS1-P6** Header-derived `metadata` follows [§4.2](/aecs/specs/aecs-1/06-field-definitions/#42-metadata); `receivedAt` is never derived from `Date`.
+- **AECS1-P7** Custom fields use the `x_` prefix; `processing.specVersion` is set whenever `processing` is present.
+- **AECS1-P8** `security`, if populated, follows [§4.8](/aecs/specs/aecs-1/06-field-definitions/#48-security).
+
+### 10.2 Content Producer
+
+Core producer, plus:
+
+- **AECS1-C1** The body is selected and decoded per [§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection), with the warnings it requires.
+- **AECS1-C2** HTML-derived text follows [§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html).
+- **AECS1-C3** `clean` follows [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation).
+- **AECS1-C4** `forAI` follows [§4.3.4](/aecs/specs/aecs-1/06-field-definitions/#434-forai), including the truncation flag and the invisible-character rule.
+- **AECS1-C5** `segments`, if populated, partition `clean` per [§4.3.5](/aecs/specs/aecs-1/06-field-definitions/#435-segments).
+- **AECS1-C6** `signals`, if populated, follow their derivations in [§4.7](/aecs/specs/aecs-1/06-field-definitions/#47-signals).
+
+A producer is not required to populate every level; whatever it populates follows these rules.
+
+### 10.3 Consumer
+
+- **AECS1-K1** Treats an omitted field and `null` identically.
+- **AECS1-K2** Ignores unknown fields, warnings and segment kinds as [§4](/aecs/specs/aecs-1/06-field-definitions/) and [§9](/aecs/specs/aecs-1/11-extensibility/) require.
+- **AECS1-K3** Treats unrecognised algorithm identifiers as unknown assurance.
+- **AECS1-K4** Detects truncation and fallback from `processing`, not from in-band text.
+- **AECS1-K5** Meets the requirements in [§7.2](/aecs/specs/aecs-1/09-security-considerations/#72-consumer-requirements).
+
+### 10.4 Fixtures
+
+| Directory | Covers |
+|---|---|
+| `fixtures/` | AECS1-P2, P3 (decoded header input) |
+| `references/` | AECS1-P2 (`References` extraction from raw header values) |
+| `dates/` | AECS1-P3 (RFC 5322 `Date` grammar) |
+| `messages/` | AECS1-P1, P5 (raw message octets) |
+| `content/` | AECS1-C3 |
+| `schema/` | Object shape: valid and invalid instances |
+
+`specs/schema/normalized-email.schema.json` checks the shape and nullability of an object. It does not check derivations.
 
 ---

@@ -3,11 +3,12 @@ title: "2. Core Principles"
 ---
 
 
-- **Flexible by design.** All fields except `messageId` and `threadId` are optional. Implementations populate what they can; unpopulated fields SHOULD be explicit `null` (consumers MUST accept omission too — [§10](/aecs/specs/aecs-1/12-conformance/)).
-- **Non-destructive.** The original raw message is preserved as an atomic field when included. Normalization layers are additions, not replacements.
-- **Multiple content levels.** Consumers choose the level of processing that suits their use case — from raw RFC 5322 bytes to a clean, LLM-ready string.
+- **Flexible by design.** All fields except `messageId` and `threadId` are optional. A producer populates what it can.
+- **Non-destructive.** The original message can be carried unaltered. Derived levels are additions, not replacements.
 - **Content-preserving cleanup.** Cleaner levels remove quoted history and signatures, never the sender's own words. A shorter body that has lost the sender's answer is a defect, not a saving ([§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation)).
-- **Stable threading.** `threadId` is calculated deterministically from standard email headers. It must be identical for all messages in the same conversation, across implementations.
-- **UTC everywhere.** All timestamps are Unix epoch integers (seconds). ISO 8601 strings, where provided, are always UTC.
+- **Honest about loss.** Every cut, fallback or decoding problem is recorded in a structured field. In-band text markers are for readers, not for trust.
+- **Deterministic identifiers.** `threadId` is a pure function of the message's own headers, so every conformant implementation produces the same value for the same message ([§5](/aecs/specs/aecs-1/07-threading/)).
+- **Untrusted by default.** Every string in the object comes from the sender unless this document says otherwise ([§7](/aecs/specs/aecs-1/09-security-considerations/)).
+- **UTC everywhere.** Instants are UTC, as ISO 8601 strings with a `Z` suffix or as Unix epoch seconds.
 
 ---

@@ -3,25 +3,35 @@ title: "7. Security Considerations"
 ---
 
 
-This specification defines data structure only. It does not mandate sanitization rules, output delimiters, or content filtering.
+Everything in a `NormalizedEmail` comes from the sender unless [§4.8](/aecs/specs/aecs-1/06-field-definitions/#48-security) says otherwise: the subject, display names, filenames, Message-IDs, every header-derived field and every content level. Cleanup reduces noise; it does not make content safe, and no content level is a defence against prompt injection on its own.
 
-**Implementers and consumers should note:**
+### 7.1 Producer Requirements
 
-- All email content — including `subject`, sender names, and body fields at every level — originates from an untrusted external source.
-- The `forAI` field reduces noise but does not sanitize for prompt injection. Content that cleanup keeps for preservation ([§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation)), including quoted context and fallback bodies, is just as untrusted. An adversary can craft email content designed to manipulate an AI system that processes it as instructions.
-- Safe usage of any `content.*` field with an LLM is the responsibility of the consuming application.
-- Implementations are encouraged to offer an optional scanning layer and attach findings as metadata outside this core schema. This spec does not define that layer.
-- `content.rawFull` in particular MUST be treated as fully untrusted input if re-parsed downstream.
-- **`content.html` is live, attacker-influenced markup, not just an LLM-injection vector.**
-  It commonly contains remote-resource references (`<img src>`, tracking pixels, remote
-  CSS `url()`). A consuming application that renders `content.html` directly, or that
-  eagerly fetches URLs found in it (e.g. for a link-preview feature), is exposed to
-  SSRF (the fetch can target internal/private network addresses reachable from the
-  fetching service) and to the classic email tracking-pixel privacy leak (fetching the URL
-  confirms to the sender that the message was opened, and from roughly where). Consumers
-  rendering `content.html` SHOULD do so in a sandboxed context (e.g. a sandboxed iframe with
-  remote image loading disabled by default) and SHOULD NOT server-side fetch URLs discovered
-  in email content without the same allow-listing/network-egress controls used for any other
-  untrusted-URL-fetching feature.
+A producer:
+
+1. MUST apply the invisible-character rule in [§4.3.4](/aecs/specs/aecs-1/06-field-definitions/#434-forai) and the hidden-HTML rule in [§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html), so that a model does not read content a human reader cannot see.
+2. SHOULD add `alternative-mismatch` to `processing.warnings` when the visible text of `text/plain` and `text/html` alternatives differs materially, because a sender can show people one part and a model the other.
+3. MUST NOT store wrapper delimiters, instructions or metadata lines in `forAI` ([§4.3.4](/aecs/specs/aecs-1/06-field-definitions/#434-forai)).
+4. MUST keep forwarded content identifiable: the forwarded-message marker line stays in `clean`, and `segments`, when populated, marks it `forwarded`.
+5. MUST NOT populate `security` from claims in the received message ([§4.8](/aecs/specs/aecs-1/06-field-definitions/#48-security)).
+6. MUST NOT fetch URLs found in a message while producing the object.
+7. SHOULD populate `metadata.bcc` only when the mailbox owner sent the message.
+
+### 7.2 Consumer Requirements
+
+A consumer:
+
+1. MUST treat every string field as untrusted input: never interpolated into queries, file paths, object keys or shell commands without encoding, and never followed as instructions.
+2. SHOULD, when it places email content in a model prompt, delimit it with a marker that has an unpredictable per-request component, or neutralise its own closing delimiter inside the content. A fixed delimiter can be forged by the sender.
+3. MUST NOT treat in-band markers (`[truncated]`, omission markers, `[Forwarded message`, `[image: ...]`) as trust boundaries; a sender can type them. The structured fields in `processing` and `segments` are authoritative.
+4. MUST derive trust only from `security`, never from body or subject text that claims authentication ("Verified sender", "DKIM: pass").
+5. SHOULD NOT treat membership of a thread as evidence that the sender took part in earlier messages: anyone who knows a Message-ID can reference it.
+6. SHOULD NOT send an automatic reply when `metadata.autoSubmitted` is present and not `no`, when `metadata.listId` is set, when the message carries `Precedence: bulk`, `list` or `junk`, or when the return path is empty (RFC 3834). Replies go to `metadata.replyTo` when present, and a consumer SHOULD treat a `replyTo` that differs from `from` as a risk signal.
+7. MUST NOT show `metadata.bcc` to anyone but the mailbox owner.
+8. SHOULD render `content.html` only in a sandboxed context with remote resources blocked by default, and SHOULD NOT fetch URLs from email content without the network controls it applies to any untrusted URL. Fetching a tracking pixel confirms to the sender that the message was read; a server-side fetch can reach internal addresses.
+9. SHOULD apply stricter retention and model-routing rules to objects whose `security.encryption.wasEncrypted` is `true`, because `content` then holds plaintext the sender meant to be confidential.
+10. SHOULD treat `content.rawFull` as fully untrusted input if it is re-parsed.
+
+Redaction of personal information is out of scope. A producer or consumer that redacts MUST mark it and MUST NOT redact `clean` or `forAI` silently.
 
 ---

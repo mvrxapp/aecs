@@ -1,7 +1,7 @@
 <div class="doc-header">MVRX Group
 AI Email Consumption Specification: AECS-1
-Version 1.1.1
-5 October 2026</div>
+Version 1.2.0-draft
+15 December 2026</div>
 
 <div class="doc-title">AECS-1: AI Email Consumption Specification</div>
 <div class="doc-subtitle">NormalizedEmail — A Community Standard for AI-Ready Email</div>
@@ -9,20 +9,21 @@ Version 1.1.1
 <div class="boilerplate">
   <h2>Abstract</h2>
   <p>
-    This specification defines a standardized structure — <code>NormalizedEmail</code> —
-    for representing a parsed RFC 5322 email message in a form suitable for AI and LLM
-    consumption, database storage, and conversation threading. It focuses exclusively on
-    how a single message should be structured after normalization. Transport,
-    authentication, mailbox management, and platform integration are out of scope.
+    This specification defines <code>NormalizedEmail</code>, a JSON representation of one
+    parsed RFC 5322 message that is suitable for AI and LLM consumption, storage, and
+    conversation threading. It defines the shape of the object, how each field is derived
+    from the message, and what a producer must do to keep untrusted content from being
+    mistaken for trusted content. Transport, mailbox management, platform integration and
+    the performance of authentication are out of scope.
   </p>
 
   <h2>Status of This Document</h2>
   <div class="status-box">
     <p>
-      <strong>Version 1.1.1 — Final.</strong> This document is the normative definition of
-      the AECS-1 standard. Machine-checkable artifacts (JSON Schema, conformance fixtures)
-      are maintained alongside this specification in the
-      <code>github.com/mvrxapp/mail</code> repository.
+      <strong>Version 1.2.0, Draft.</strong> This document is the only normative definition
+      of AECS-1. Implementations, SDKs and guides are examples. Machine-checkable artifacts
+      (JSON Schema, conformance fixtures) are maintained alongside this specification in the
+      <code>github.com/mvrxapp/aecs</code> repository.
     </p>
     <p>
       Comments, errata, and implementation experience reports may be sent to
@@ -30,9 +31,8 @@ Version 1.1.1
       <code>https://mvrx.app/specs/aecs-1/errata</code> when the first erratum is recorded.
     </p>
     <p>
-      The reference implementation is <code>@mvrx/mail</code> (TypeScript). Conformance
-      fixtures for the threading algorithm (§5) and timestamp rules (§6) are in
-      <code>specs/conformance/fixtures/</code>.
+      No implementation is privileged. Every implementation is checked against the
+      conformance suite in <code>specs/conformance/</code>.
     </p>
   </div>
 

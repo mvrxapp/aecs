@@ -1,0 +1,42 @@
+{
+  "registry": "AECS-PROFILES-1",
+  "version": "0.1.0-draft",
+  "profiles": [
+    {
+      "id": "aecs.generative",
+      "version": "0.1.0",
+      "status": "experimental",
+      "projection": ["content.forAI", "metadata.subject", "metadata.from", "processing.forAITruncated"],
+      "budget": "AECS-1 forAI truncation order: quoted context, then forwarded content, then the middle of authored text",
+      "emits": ["text"],
+      "notes": "Drafting and summarising with a large generative model."
+    },
+    {
+      "id": "aecs.decision",
+      "version": "0.1.0",
+      "status": "experimental",
+      "projection": ["signals", "metadata", "content.segments", "processing.warnings"],
+      "budget": "Authored segments first, then quoted context; forwarded segments only when asked",
+      "emits": ["binary", "categorical", "ordinal", "region"],
+      "notes": "Typed questions answered with probabilities and segment evidence."
+    },
+    {
+      "id": "aecs.retrieval",
+      "version": "0.1.0",
+      "status": "experimental",
+      "projection": ["content.segments", "threadId", "metadata.date", "metadata.subject"],
+      "budget": "One embedding per segment; omission markers skipped",
+      "emits": ["vector"],
+      "notes": "Embedding and search over segments."
+    },
+    {
+      "id": "aecs.edge",
+      "version": "0.1.0",
+      "status": "experimental",
+      "projection": ["metadata.subject", "signals", "content.segments[kind=authored][0]"],
+      "budget": "Subject and first authored segment only",
+      "emits": ["binary", "categorical"],
+      "notes": "Small on-device models with tight input budgets."
+    }
+  ]
+}

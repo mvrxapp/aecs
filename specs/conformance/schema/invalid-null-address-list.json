@@ -1,0 +1,12 @@
+{
+  "description": "An array field that is populated is an array, never null.",
+  "specSection": "AECS-1 §3, §4, §9",
+  "valid": false,
+  "instance": {
+    "messageId": "m1@example.com",
+    "threadId": "m1@example.com",
+    "metadata": {
+      "to": null
+    }
+  }
+}

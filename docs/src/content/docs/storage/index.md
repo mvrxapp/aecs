@@ -1,11 +1,11 @@
 ---
 title: "Storing AECS email"
-description: "How to structure NormalizedEmail data in a database for small payloads and indexed retrieval (AECS-1 Appendix C)."
+description: "How to structure NormalizedEmail data in a database for small payloads and indexed retrieval (storage and indexing guide)."
 ---
 
 AECS gives every email the same shape. That makes storage predictable: the same tables,
 keys and indexes work for every mailbox. This section turns
-[AECS-1 Appendix C](/aecs/specs/aecs-1/15-appendix-c-storage-and-indexing-informative/) into
+the [storage and indexing guide](/aecs/guides/storage/) into
 ready-to-use schemas.
 
 :::caution[Status]
@@ -13,7 +13,7 @@ These are **reference schemas and examples** that show the architecture, not a c
 storage integration. The SQLite / D1 schema, its queries and the `to-rows.mjs` mapper are
 tested in this repo. The Cloudflare Worker has not been run in the Workers runtime, and the
 MySQL, MongoDB and DynamoDB examples have not been run against a server. The SDK storage
-helpers (`d1Store`, `getThread` and others, AECS-SDK-1 §3.7–3.8) are still planned.
+helpers (`d1Store`, `getThread` and others, TypeScript SDK guide §3.7 to 3.8) are still planned.
 Migrations, retention, retries and access control are left to your application.
 :::
 

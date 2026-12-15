@@ -8,22 +8,26 @@
 [![Spec: CC0](https://img.shields.io/badge/spec-CC0--1.0-lightgrey.svg)](./specs/AECS-1-ai-email-consumption.md)
 
 **AECS-1** (AI Email Consumption Specification) is an open standard for deterministically
-normalizing raw RFC 5322/MIME email into AI-ready JSON — the schema, the threading
-algorithm, the six content levels, and the rules for cleaning them without losing the
-sender's words. It is published under **CC0 1.0** (public domain):
-implement it in any language, without asking permission.
+normalizing raw RFC 5322/MIME email into AI-ready JSON: the shape, the threading
+algorithm, the content levels, the rules for cleaning them without losing the sender's
+words, and the security rules that keep untrusted content from passing as trusted. It is
+published under **CC0 1.0** (public domain): implement it in any language, without asking
+permission.
 
-`@mvrx/aecs` is the framework-agnostic, zero-infrastructure-dependency MIT reference
-implementation of that spec: parsing, content cleaning, threading, and message
-normalization, with no Cloudflare or storage assumptions baked in.
+The specification is the only normative text. Everything else in this repository is an
+example of it. `@mvrx/aecs` is an example TypeScript implementation (MIT): parsing, content
+cleaning, threading and message normalisation, with no Cloudflare or storage assumptions.
+No implementation is privileged; each is checked against the conformance suite.
 
-- [AECS-1 specification](./specs/AECS-1-ai-email-consumption.md) — the normative document
-- [AECS-SDK-1 specification](./specs/AECS-SDK-1-specification.md) — the target SDK surface for implementations
-- [JSON Schema](./specs/schema/normalized-email.schema.json) — machine-checkable `NormalizedEmail` shape
-- [Conformance suite](./specs/conformance/) — fixtures + an independent checker (`verify.py`)
-- [Docs site](https://mvrxapp.github.io/aecs/) — browsable version of the above
-- [Storage guides](https://mvrxapp.github.io/aecs/storage/) — tables, keys and indexes for Cloudflare D1/R2, SQLite, PostgreSQL, MySQL, MongoDB and DynamoDB ([`examples/storage/`](./examples/storage/))
-- [Changelog](./CHANGELOG.md) — what changed in each release
+- [AECS-1 specification](./specs/AECS-1-ai-email-consumption.md): the normative document (1.2.0 draft; 1.1.1 is the current stable release)
+- [Companion drafts](./specs/README.md): AECS-ANN-1 (model outputs about a message) and AECS-PROFILES-1 (consumer profiles), outlines only
+- [JSON Schema](./specs/schema/normalized-email.schema.json): machine-checkable `NormalizedEmail` shape
+- [Conformance suite](./specs/conformance/): fixtures, a driver contract for any language, and an independent checker (`verify.py`)
+- [TypeScript SDK and Cloudflare guide](./guides/typescript-sdk-and-cloudflare.md): non-normative guide to this example implementation and running it on Cloudflare
+- [Storage and indexing guide](./guides/storage.md): non-normative advice on storing `NormalizedEmail`
+- [Docs site](https://mvrxapp.github.io/aecs/): browsable version of the above
+- [Storage guides](https://mvrxapp.github.io/aecs/storage/): tables, keys and indexes for Cloudflare D1/R2, SQLite, PostgreSQL, MySQL, MongoDB and DynamoDB ([`examples/storage/`](./examples/storage/))
+- [Changelog](./CHANGELOG.md): what changed in each release
 
 ## Install
 
@@ -63,7 +67,7 @@ is `true`. `forAI` is still a lossy view: if your app acts on the body, keep
 ### Typed decisions (Jev, Cloudflare Clef)
 
 Ask decision models typed questions about an email and get typed answers with
-probabilities back, not free text. See [AECS-SDK-1 §6.3](./specs/AECS-SDK-1-specification.md#63-decision-models-typed-answers).
+probabilities back, not free text. See the [TypeScript SDK guide §6.3](./guides/typescript-sdk-and-cloudflare.md#63-decision-models-typed-answers).
 
 ```typescript
 import { clefProvider, decideEmail, jevProvider } from "@mvrx/aecs/decisions";

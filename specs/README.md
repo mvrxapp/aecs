@@ -1,15 +1,21 @@
-# MVRX Specifications
+# AECS Specifications
 
-Open specifications published by MVRX Group. These are intended as community standards,
-not just internal implementation docs. Implementations in `@mvrx/*` packages follow these specs.
+AECS-1 is the only normative AECS document. Companion documents are optional, versioned
+separately, and never change AECS-1 conformance. Implementations, SDKs and guides live
+outside this directory and are examples: if one disagrees with AECS-1, AECS-1 is right.
 
-| Spec | Status | Description |
+| Document | Status | Description |
 |---|---|---|
-| [AECS-1](./AECS-1-ai-email-consumption.md) | **1.1.1 Final** | AI Email Consumption Specification — NormalizedEmail schema |
-| [AECS-SDK-1](./AECS-SDK-1-specification.md) | Draft | AECS SDK — TypeScript reference implementation spec |
+| [AECS-1](./AECS-1-ai-email-consumption.md) | **1.2.0 Draft** (1.1.1 is the current stable release) | AI Email Consumption Specification: the `NormalizedEmail` object |
+| [AECS-ANN-1](./AECS-ANN-1-annotations.md) | Draft outline | Annotations sidecar: model outputs about a message, kept outside it |
+| [AECS-PROFILES-1](./AECS-PROFILES-1-consumer-profiles.md) | Draft outline | Consumer profiles registry ([`profiles/registry.json`](./profiles/registry.json)) |
 
-## Machine-checkable artifacts
+The TypeScript SDK and Cloudflare material that was published here as "AECS-SDK-1" is an
+implementation guide, not a specification. It now lives at
+[`../guides/typescript-sdk-and-cloudflare.md`](../guides/typescript-sdk-and-cloudflare.md).
 
-- [`AECS-1-ai-email-consumption.pdf`](./AECS-1-ai-email-consumption.pdf) — print-ready PDF (RFC/W3C-inspired layout). Regenerate with `node specs/publication/build-aecs-1-pdf.mjs`.
-- [`schema/normalized-email.schema.json`](./schema/normalized-email.schema.json) — JSON Schema (draft 2020-12) for AECS-1's `NormalizedEmail`. Validates shape, required fields, and the `x_`-namespacing rule (§9).
-- [`conformance/`](./conformance/) — fixture suite for AECS-1's threading algorithm (§5), timestamp rules (§6) and content-preservation rules (§4.3.1), with an independent reference checker (`verify.py`). See AECS-1 §10 (Conformance).
+## Machine-checkable artefacts
+
+- [`schema/normalized-email.schema.json`](./schema/normalized-email.schema.json): JSON Schema (draft 2020-12) for the shape of a `NormalizedEmail`. It accepts unknown properties so consumers stay forward-compatible (AECS-1 §9).
+- [`conformance/`](./conformance/): fixtures mapped to the conformance points in AECS-1 §10, a driver contract so any language can run them, and an independent checker (`verify.py`).
+- PDF: build with `node specs/publication/build-aecs-1-pdf.mjs`. A PDF is published with each stable release, not with drafts.

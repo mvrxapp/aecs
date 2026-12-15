@@ -1,0 +1,12 @@
+{
+  "description": "metadata.date has second precision and a Z suffix.",
+  "specSection": "AECS-1 §3, §4, §9",
+  "valid": false,
+  "instance": {
+    "messageId": "m1@example.com",
+    "threadId": "m1@example.com",
+    "metadata": {
+      "date": "2026-06-29T14:32:00.5Z"
+    }
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "description": "Raw References and In-Reply-To header values, the thread fields extracted from them, and the threadId they produce.",
+  "specSection": "AECS-1 \u00a75.2, \u00a75.3",
+  "cases": [
+    {
+      "name": "space-separated",
+      "description": "Bracketed IDs separated by spaces",
+      "input": {
+        "references": "<a1@example.com> <b2@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [
+          "a1@example.com",
+          "b2@example.com"
+        ],
+        "inReplyTo": null,
+        "threadId": "a1@example.com",
+        "threadIdSource": "references"
+      }
+    },
+    {
+      "name": "folded",
+      "description": "Folded across lines",
+      "input": {
+        "references": "<a1@example.com>\r\n\t<b2@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [
+          "a1@example.com",
+          "b2@example.com"
+        ],
+        "inReplyTo": null,
+        "threadId": "a1@example.com",
+        "threadIdSource": "references"
+      }
+    },
+    {
+      "name": "comments",
+      "description": "Comments between IDs are removed",
+      "input": {
+        "references": "<a1@example.com> (the first one) <b2@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [
+          "a1@example.com",
+          "b2@example.com"
+        ],
+        "inReplyTo": null,
+        "threadId": "a1@example.com",
+        "threadIdSource": "references"
+      }
+    },
+    {
+      "name": "unbracketed-commas",
+      "description": "No angle brackets: split on whitespace and commas",
+      "input": {
+        "references": "a1@example.com, b2@example.com",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [
+          "a1@example.com",
+          "b2@example.com"
+        ],
+        "inReplyTo": null,
+        "threadId": "a1@example.com",
+        "threadIdSource": "references"
+      }
+    },
+    {
+      "name": "garbage-then-valid",
+      "description": "AECS-1.1 example: text outside brackets is not an ID",
+      "input": {
+        "references": "garbage, <valid@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [
+          "valid@example.com"
+        ],
+        "inReplyTo": null,
+        "threadId": "valid@example.com",
+        "threadIdSource": "references"
+      }
+    },
+    {
+      "name": "invalid-first-entry",
+      "description": "An extracted but invalid entry is skipped for threadId and still listed",
+      "input": {
+        "references": "<no-at-sign> <b2@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [
+          "no-at-sign",
+          "b2@example.com"
+        ],
+        "inReplyTo": null,
+        "threadId": "b2@example.com",
+        "threadIdSource": "references"
+      }
+    },
+    {
+      "name": "no-valid-reference",
+      "description": "References has no valid entry, so In-Reply-To applies",
+      "input": {
+        "references": "<no-at-sign>",
+        "inReplyTo": "<p1@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [
+          "no-at-sign"
+        ],
+        "inReplyTo": "p1@example.com",
+        "threadId": "p1@example.com",
+        "threadIdSource": "in-reply-to"
+      }
+    },
+    {
+      "name": "multi-id-in-reply-to",
+      "description": "In-Reply-To with two IDs fails the whole-value test (known divergence 5); thread.inReplyTo is still the first ID",
+      "input": {
+        "inReplyTo": "<p1@example.com> <p2@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [],
+        "inReplyTo": "p1@example.com",
+        "threadId": "c3@example.com",
+        "threadIdSource": "message-id"
+      }
+    }
+  ]
+}

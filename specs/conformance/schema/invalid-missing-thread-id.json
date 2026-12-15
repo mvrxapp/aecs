@@ -1,0 +1,8 @@
+{
+  "description": "threadId is required.",
+  "specSection": "AECS-1 §3, §4, §9",
+  "valid": false,
+  "instance": {
+    "messageId": "m1@example.com"
+  }
+}

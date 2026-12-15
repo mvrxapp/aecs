@@ -3,39 +3,20 @@ title: "1. Purpose"
 ---
 
 
-Raw email is noisy, inconsistently encoded, and poorly suited for direct consumption by AI systems or modern applications. A single message may contain quoted reply chains, HTML markup, MIME multipart boundaries, base64-encoded content, and legacy header formats.
+Raw email is noisy, inconsistently encoded, and poorly suited to direct consumption by AI systems. A single message may contain quoted reply chains, HTML markup, MIME multipart boundaries, transfer encodings, legacy header formats and content that a human never sees.
 
-AECS-1 defines a normalized representation that:
+AECS-1 defines a normalised representation that:
 
-- Provides multiple content levels from raw to AI-optimized
+- Provides several content levels, from the original octets to a bounded, AI-ready string
 - Preserves the original message when required
-- Establishes a deterministic, stable threading model
-- Remains flexible — no field beyond `messageId` and `threadId` is mandatory
-
----
+- Derives a conversation identifier deterministically from the message alone
+- Marks every place where content was cut, guessed or could not be decoded
+- Remains flexible: no field beyond `messageId` and `threadId` is mandatory
 
 ### 1.1 Relation to Prior Art
 
-The obvious prior art here is **JMAP** (RFC 8620 core protocol, RFC 8621 mail data
-model) — the IETF standard for structured, JSON-based email access. AECS-1 is not a
-replacement for it and deliberately does not compete on the same axis:
-
-- **JMAP defines a transport and sync protocol** — how a client fetches, pushes, and
-  incrementally syncs mailbox state over HTTP. AECS-1 defines none of that; it's
-  transport-agnostic and only describes the shape of one already-fetched message.
-  A JMAP client's `Email` object is a legitimate AECS-1 `parse()` input source, same as
-  a raw RFC 5322 stream.
-- **JMAP's `Email` object is a fidelity-preserving mirror of the message.** It doesn't
-  define an AI/LLM-optimized content level — there's no equivalent of `content.clean`
-  or `content.forAI` (quote-stripped, signature-stripped, bounded, prompt-injection-aware
-  output). That gap is the entire reason AECS-1 exists.
-- **Adopting JMAP is a much bigger commitment** — a full client/server sync protocol —
-  than most AI-on-email use cases need. AECS-1 is scoped to the one narrow problem of
-  "given a message, produce a normalized, AI-ready shape for it," so it can sit
-  downstream of *any* transport: IMAP, JMAP, a raw inbound webhook, or Cloudflare Email
-  Routing.
-
-If you're building a full mail client, JMAP is very likely still the right protocol
-choice for sync — AECS-1 is complementary, not a competitor, at the normalization layer.
+- **JMAP** (RFC 8620, RFC 8621) defines a sync protocol and an `Email` object that mirrors the message with full fidelity. AECS-1 defines no transport. A JMAP `Email` (with its blob) is a valid input to an AECS-1 producer. JMAP has no reply-only, AI-ready content level, which is the gap AECS-1 fills. AECS-1 borrows JMAP's separation of sent and received times and its flags for encoding problems and truncation.
+- **IMAP THREAD** (RFC 5256) and JMAP treat thread assignment as mailbox state. AECS-1 instead derives `threadId` from one message's own headers, trading completeness for statelessness ([§5.6](/aecs/specs/aecs-1/07-threading/#56-design-rationale-static-vs-dynamic-threading)).
+- **Reply extraction** exists in Microsoft Graph (`uniqueBody`), inbound-mail APIs (stripped reply text) and open-source reply parsers. AECS-1 adds a documented preservation contract ([§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation)) and a portable fixture suite ([§10](/aecs/specs/aecs-1/12-conformance/)).
 
 ---

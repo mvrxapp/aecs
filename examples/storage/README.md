@@ -1,7 +1,7 @@
 # Storage examples
 
 Schemas and code for storing AECS `NormalizedEmail` objects, following
-[AECS-1 Appendix C](../../specs/AECS-1-ai-email-consumption.md#appendix-c-storage-and-indexing-informative).
+the [storage and indexing guide](../../guides/storage.md).
 The docs site has a guide for each: <https://mvrxapp.github.io/aecs/storage/>.
 
 | File | What it is | Tested here |
@@ -17,12 +17,12 @@ The docs site has a guide for each: <https://mvrxapp.github.io/aecs/storage/>.
 
 ## Status and limitations
 
-These files show the storage architecture from AECS-1 Appendix C. They are a starting
+These files show the storage architecture from the storage and indexing guide. They are a starting
 point, not a finished storage integration.
 
 - **Reference examples, not a library.** Nothing here is exported from `@mvrx/aecs`. The
   SDK helpers that would wrap them (`d1Init`, `d1Store`, `getThread`, `getMessage`,
-  `listMessages`, AECS-SDK-1 §3.7–3.8) are still **planned**, not implemented.
+  `listMessages`, TypeScript SDK guide §3.7 to 3.8) are still **planned**, not implemented.
 - **Tested:** `to-rows.mjs`, `sqlite.sql` and `sqlite-queries.sql` run in this repo's test
   suite against `node:sqlite`. `postgresql.sql` was checked once by hand against PGlite.
 - **Not tested:** `cloudflare-worker.ts` has not been run in the Workers runtime (it needs

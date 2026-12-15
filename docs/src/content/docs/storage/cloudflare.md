@@ -150,7 +150,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS aecs_search USING fts5 (
 
 :::caution
 Reference example, not yet run in the Workers runtime. Try it with `wrangler dev` and real
-bindings before production use. The planned SDK helper `d1Store()` (AECS-SDK-1 §3.7) will
+bindings before production use. The planned SDK helper `d1Store()` (TypeScript SDK guide §3.7) will
 wrap these steps.
 :::
 

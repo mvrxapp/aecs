@@ -1,0 +1,45 @@
+{
+  "description": "Explicit nulls where the specification allows them, a vendor x_ field, and an unknown field from a later version. All valid: consumers ignore unknown fields.",
+  "specSection": "AECS-1 §3, §4, §9",
+  "valid": true,
+  "instance": {
+    "messageId": "m1@example.com",
+    "threadId": "m1@example.com",
+    "metadata": {
+      "from": null,
+      "subject": null,
+      "date": null,
+      "timestamp": null,
+      "x_acme_score": 3
+    },
+    "content": null,
+    "thread": {
+      "position": null,
+      "inReplyTo": null,
+      "references": [],
+      "threadIdSource": "message-id"
+    },
+    "processing": {
+      "specVersion": "1.2",
+      "warnings": [
+        "x_acme_note",
+        "some-future-warning"
+      ]
+    },
+    "futureField": {
+      "anything": true
+    },
+    "security": {
+      "authResults": [
+        {
+          "method": "dkim",
+          "result": "pass",
+          "algorithm": {
+            "registry": "x_pqc",
+            "id": "ml-dsa-65"
+          }
+        }
+      ]
+    }
+  }
+}
