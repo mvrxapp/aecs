@@ -27,7 +27,7 @@ Core producer, plus:
 - **AECS1-C5** `segments`, if populated, partition `clean` per [§4.3.5](/aecs/specs/aecs-1/06-field-definitions/#435-segments).
 - **AECS1-C6** `signals`, if populated, follow their derivations in [§4.7](/aecs/specs/aecs-1/06-field-definitions/#47-signals).
 
-A producer is not required to populate every level; whatever it populates follows these rules.
+A producer need not populate every level; whatever it populates follows these rules.
 
 ### 10.3 Consumer
 

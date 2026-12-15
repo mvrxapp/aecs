@@ -16,7 +16,7 @@ Producers MUST parse `Date` as RFC 5322 §3.3 `date-time`, including the obsolet
 - Digits are ASCII. Hour, minute and second have two digits. A year has two, three or four digits; a longer year is unparseable. A numeric zone has hours 00 to 23 and minutes 00 to 59; any other numeric zone is unparseable.
 - The day-of-week, if present, is ignored and MUST NOT cause a failure, even when it is wrong.
 - Two-digit years 00 to 49 are 2000 to 2049, and 50 to 99 are 1950 to 1999. Three-digit years have 1900 added.
-- Seconds may be omitted (they are 0). A seconds value of 60 is treated as 59.
+- Seconds can be omitted (they are 0). A seconds value of 60 is treated as 59.
 - Zones: a numeric offset is applied. `-0000`, `UT`, `GMT` and `Z` are +0000. `EST` is -0500, `EDT` -0400, `CST` -0600, `CDT` -0500, `MST` -0700, `MDT` -0600, `PST` -0800, `PDT` -0700. Any other alphabetic zone, including single military letters, is +0000.
 - A value with no zone, an invalid calendar date, a time out of range, or a UTC instant before `0001-01-01T00:00:00Z` or after `9999-12-31T23:59:59Z` is unparseable. The bounds apply to the UTC instant, after the zone is applied.
 - A value of the form `YYYY-MM-DDTHH:MM:SS`, an optional fraction (`.` and one or more digits), then `Z` or `±HH:MM`, MUST be accepted. A fraction is discarded toward negative infinity. The rules above on digits, seconds of 60, zones and bounds apply to it.

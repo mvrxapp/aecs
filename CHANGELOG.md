@@ -101,6 +101,41 @@ Spec-only change. Package code changes are in a separate pull request.
   hidden HTML in a top-level `text/html` body, and spells out its encoded-word, base64 and
   hex rules so they do not depend on the Python version.
 
+### Review fixes, round 3
+- **Decoding (§4.2, §4.3.2):** every text decode follows the WHATWG decode algorithm, so a
+  byte order mark selects UTF-8 or UTF-16 and is removed, in bodies, header values and
+  encoded words. Charset labels are those of the WHATWG Encoding Standard: a producer MUST
+  support every encoding in it except `replacement` and `x-user-defined`, which are unknown,
+  as is any label not in the table (such as `utf_7` or `unicode_escape`). A `charset`
+  parameter or encoded-word charset is non-empty.
+- **Header sections (§4.2):** the rules apply to MIME part header sections too; a CR that is
+  the last octet of the message belongs to the last line ending. `metadata.subject` is
+  trimmed before decoding and not after.
+- **Multipart (§4.3.2):** a multipart with no or an empty boundary is malformed and is kept
+  as an attachment.
+- **Hidden HTML (§4.3.3):** element content follows the WHATWG parsing algorithm with
+  scripting disabled (scope boundaries, raw text and RCDATA elements, `</body>` and
+  `</html>` close nothing, reopened formatting elements). Inline styles are matched after
+  character references and CSS escapes are decoded, with whitespace allowed in
+  `! important`. Content a browser never renders (`iframe`, `object`, `noframes`,
+  `noembed`, `datalist`, `rp`, media) is hidden content. `hidden-content` is added only
+  when dropped text has a non-White_Space character.
+- **Invisible characters (§4.3.4):** U+061C, U+200E and U+200F join the SHOULD list; the
+  step order is unchanged.
+- **Threading (§5.4):** doubled angle brackets are listed as a known divergence.
+- **Wording:** lowercase "must", "may" and "should" in prose are reworded so only RFC 2119
+  keywords carry requirements.
+- **Narrowings (§8.1)** list the non-empty charset, the label table, byte order marks in
+  header values and encoded words, and the final CR.
+- **Conformance:** 33 new fixtures: 29 in `messages/` (header lines, byte order marks,
+  charset labels, one per hidden-HTML case, display names, part headers, multipart without a
+  boundary, `metadataSubject`), `dates/month-and-line-end.json`,
+  `references/double-brackets.json` and two `content/invisible-*`. `DRIVER.md` says threadId
+  `references` are raw values and that drivers escape U+2028 and U+2029. `verify.py` carries
+  the WHATWG label table, decodes byte order marks, reads part headers, implements the
+  WHATWG tree construction steps that decide hiding, uses whole-string date matching and
+  checks text on every readable body.
+
 ### Added
 - `content.segments`, a `signals` block and the `security` block (all optional).
 - Companion draft outlines: AECS-ANN-1 (annotations) and AECS-PROFILES-1 (consumer

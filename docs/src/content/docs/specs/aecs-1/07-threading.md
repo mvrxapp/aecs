@@ -39,6 +39,7 @@ This document does not guarantee that every message of one conversation receives
 3. Replies to a message without a valid `Message-ID`: the parent has a fallback hash, its replies do not.
 4. Forwards, which join or leave the thread depending on whether the forwarding client copied `References`.
 5. `In-Reply-To` headers with several IDs, which fail the validity test in this version.
+6. Doubled angle brackets: `Message-ID: <<a@example.com>>` gives the `messageId` `<a@example.com>` ([§5.1](/aecs/specs/aecs-1/07-threading/#51-validity-of-a-message-id)), while a reply's `References: <<a@example.com>>` gives `a@example.com` ([§5.2](/aecs/specs/aecs-1/07-threading/#52-extracting-message-ids)), so the two never match.
 
 A fallback (rule 4) `threadId` groups only copies of the same message, because the date is an input. Implementations SHOULD log a warning when rule 4 is used.
 
@@ -46,7 +47,7 @@ Applications MAY merge `threadId`s into larger conversations at their own layer.
 
 ### 5.5 Encoding for the Fallback Hash (Rule 4)
 
-- `from_email` is the addr-spec of `metadata.from`, lowercased with the same case mapping as the subject. A missing address contributes the empty string. AECS-1.1 made the lowercasing a SHOULD, so a rule 4 `threadId` from a producer below 1.2 (`processing.specVersion` below `1.2`, or absent) may be the hash of the address as written. A `threadId` with no `@` is always a rule 4 hash. A stored `threadId` is never rewritten ([§5.4](/aecs/specs/aecs-1/07-threading/#54-what-the-guarantee-covers)); an application that re-normalises such a message links the old and new values at its own layer.
+- `from_email` is the addr-spec of `metadata.from`, lowercased with the same case mapping as the subject. A missing address contributes the empty string. AECS-1.1 made the lowercasing a SHOULD, so a rule 4 `threadId` from a producer below 1.2 (`processing.specVersion` below `1.2`, or absent) might be the hash of the address as written. A `threadId` with no `@` is always a rule 4 hash. A stored `threadId` is never rewritten ([§5.4](/aecs/specs/aecs-1/07-threading/#54-what-the-guarantee-covers)); an application that re-normalises such a message links the old and new values at its own layer.
 - `subject_lowercased_trimmed` is the decoded Unicode subject, lowercased with the locale-independent Unicode default case mapping (the full lowercase mapping, including the context rule for final sigma), with leading and trailing whitespace trimmed. A missing subject contributes the empty string.
 - `date_utc_iso8601` is `metadata.date` ([§6](/aecs/specs/aecs-1/08-timestamps/)). When `metadata.date` is `null` it contributes the empty string; the separating `:` remains.
 - Each of the three inputs MUST be Unicode NFC-normalised before concatenation, and the concatenated string MUST be UTF-8 encoded before hashing.
