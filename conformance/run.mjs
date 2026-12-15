@@ -127,11 +127,16 @@ for (const [name, fixture] of await fixtures("messages")) {
     rawFullEncoding: email.content?.rawFullEncoding ?? "utf8",
     metadataFrom: email.metadata?.from ?? null,
     metadataSubject: email.metadata?.subject ?? null,
+    metadataDate: email.metadata?.date ?? null,
+    metadataTimestamp: email.metadata?.timestamp ?? null,
   };
   const problems = compare(got, fixture.expected, [
     "messageId", "threadId", "threadIdSource", "rawFull", "rawFullEncoding", "metadataFrom",
-    "metadataSubject",
+    "metadataSubject", "metadataDate", "metadataTimestamp",
   ]);
+  for (const warning of fixture.expected.warningsExclude ?? []) {
+    if (email?.processing?.warnings?.includes(warning)) problems.push(`warnings: unexpected ${warning}`);
+  }
   for (const warning of fixture.expected.warningsInclude ?? []) {
     if (!email?.processing?.warnings?.includes(warning)) problems.push(`warnings: missing ${warning}`);
   }
