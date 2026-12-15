@@ -60,6 +60,16 @@ Spec release history is also kept in each spec's Versioning section
 - Robustness tests: a seeded generator feeds random, structured, mutated and adversarial
   input and checks that parsing never throws, stays deterministic and keeps the schema
   invariants.
+- TypeScript example: follows the AECS-1 1.2 hardening for Message-ID validity, `References`
+  extraction, header line endings, decoded CR/LF in subjects, `rawFull` with 0x00, the strict
+  `Date` grammar and the White_Space trim in rule 4.
+- Python example (`examples/python`): conforms to AECS-1 1.2, with per-field header decoding,
+  stricter Message-ID validity and extraction, the strict `Date` grammar and base64 `rawFull`
+  for 0x00. Its tests use reserved example domains.
+- Rust example (`examples/rust`): conforms to AECS-1 1.2, with adversarial robustness tests.
+- Documentation: agent-first README with a before-and-after example, new `AGENTS.md`,
+  `CONTRIBUTING.md` and `llms.txt`, example READMEs in one shape, and the TypeScript guide
+  and docs site updated to the 1.2 field names. The package is built from source, not npm.
 
 ## Unreleased: AECS-1 1.2.0 draft
 
