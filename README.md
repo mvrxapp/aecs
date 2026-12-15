@@ -46,7 +46,7 @@ python3 specs/conformance/verify.py
 ```
 
 The runner prints one line per fixture and a summary such as
-`208 passed, 0 failed, 0 not claimed` (as of this draft), and exits non-zero on any failure. With Python's
+`245 passed, 0 failed, 0 not claimed` (as of this draft), and exits non-zero on any failure. With Python's
 `jsonschema` package installed, it also validates every `normalize` result against the
 JSON Schema. A machine-readable index of this repository is in [`llms.txt`](./llms.txt).
 
@@ -57,7 +57,7 @@ JSON Schema. A machine-readable index of this repository is in [`llms.txt`](./ll
 | Specification | [`specs/AECS-1-ai-email-consumption.md`](./specs/AECS-1-ai-email-consumption.md) | 1.2.0 draft; 1.1.1 is the current stable release |
 | Companion outlines | [`specs/README.md`](./specs/README.md) | AECS-ANN-1 (annotations) and AECS-PROFILES-1 (consumer profiles), draft outlines |
 | JSON Schema | [`specs/schema/normalized-email.schema.json`](./specs/schema/normalized-email.schema.json) | JSON Schema draft 2020-12 |
-| Fixtures | [`specs/conformance/`](./specs/conformance/) | 119 files in 6 groups; `python3 specs/conformance/verify.py` |
+| Fixtures | [`specs/conformance/`](./specs/conformance/) | 155 files in 6 groups; `python3 specs/conformance/verify.py` |
 | Conformance runner | [`conformance/run.mjs`](./conformance/run.mjs) | Node 22; `node conformance/run.mjs -- <driver command>` |
 | TypeScript example | [`examples/typescript/`](./examples/typescript/) | `pnpm install --frozen-lockfile && pnpm build && pnpm test` |
 | Python example | [`examples/python/`](./examples/python/) | `python3 -m unittest discover -s examples/python/tests -v` |
