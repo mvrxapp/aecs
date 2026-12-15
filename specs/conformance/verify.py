@@ -1771,7 +1771,8 @@ class TreeBuilder:
         if tag in ("option", "optgroup") and self.current().tag == "option":
             self.stack.pop()
         if tag in ("rp", "rt", "rb", "rtc") and self.in_scope({"ruby"}, SCOPE):
-            while self.current().tag in ("rb", "rp", "rt") or (tag in ("rb", "rtc") and self.current().tag == "rtc"):
+            # Generate implied end tags (for rp and rt, all but rtc).
+            while self.current().tag in IMPLIED_END and not (tag in ("rp", "rt") and self.current().tag == "rtc"):
                 self.stack.pop()
         if tag == "a":
             earlier = next((entry for entry in reversed(self.after_last_marker()) if entry.tag == "a"), None)
