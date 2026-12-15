@@ -12,7 +12,8 @@ normative RFC 2119 keywords, references with titles).
 node specs/publication/build-aecs-1-pdf.mjs
 ```
 
-Output: [`../AECS-1-ai-email-consumption.pdf`](../AECS-1-ai-email-consumption.pdf)
+Output: `specs/AECS-1-ai-email-consumption.pdf`. The PDF is not kept in the repository;
+one is published with each stable release.
 
 Requires Node.js 18+ and network access on first run (`npx md-to-pdf` downloads Chromium).
 

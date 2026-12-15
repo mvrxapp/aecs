@@ -115,6 +115,37 @@ Spec-only change. Package code changes are in a separate pull request.
 - **Conformance:** new adversarial and robustness fixtures in `fixtures/`, `references/`,
   `dates/`, `messages/` and `schema/`; `verify.py` checks them all.
 
+### Review fixes
+- **Addresses (§4.2):** address fields are split into entries on commas outside quoted
+  strings, comments and angle brackets, with group names and group ends defined. An entry
+  is a mailbox only with no whitespace or control character and an `@` with a character on
+  each side, so `MAILER-DAEMON`, `Mailer <>` and `a@` are skipped and `metadata.from` is
+  the first entry that is a mailbox, not the first angle-bracketed address.
+- **Absent and null (§4):** `null` stands for an omitted field only where the field's type
+  includes null, matching the schema. Top-level objects and `signals` values are typed as
+  nullable, as the schema already allowed.
+- **Body selection (§4.3.2):** when several `multipart/alternative` parts qualify, the
+  first wins; `content.html` is likewise the first HTML alternative.
+- **Hidden HTML (§4.3.3):** inline-style matching is defined (CSS comments removed,
+  ASCII case-insensitive, whitespace and `!important` ignored), and text hidden only by a
+  style sheet is stated to be outside the rule.
+- **Invisible characters (§4.3.4):** the three MUST removals run in a fixed order (controls,
+  then Tag characters, then repeated variation selectors), and the rule changes no other
+  character.
+- **Dates (§6.1):** a year has at most four digits; a numeric zone outside the bounds is
+  unparseable.
+- **Consumers (§7.2):** the invisible-character rule also applies to `content.text` before
+  it is shown to a person or a model.
+- **Narrowings (§8.1):** the list now also names `From` entry splitting, White_Space
+  trimming of Message-IDs, numeric zones with hours 24 to 99 or minutes 60 to 99, a wrong
+  day-of-week, and years of more than four digits.
+- **Conformance:** five `messages/` fixtures for `From` parsing with expected
+  `metadataFrom`, five `content/invisible-*` fixtures for the invisible-character rule, and
+  `dates/year-and-zone-limits.json`. `verify.py` splits address entries before picking the
+  first mailbox, checks `metadataFrom`, and applies the invisible-character rule to content
+  fixtures.
+- The publication README no longer links to the removed PDF.
+
 ### Added
 - `content.segments`, a `signals` block and the `security` block (all optional).
 - Companion draft outlines: AECS-ANN-1 (annotations) and AECS-PROFILES-1 (consumer

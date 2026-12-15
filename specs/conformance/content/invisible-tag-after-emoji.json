@@ -1,0 +1,19 @@
+{
+  "description": "Tag characters smuggle text after an ordinary emoji and inside a word. Only an emoji tag sequence that starts with U+1F3F4 keeps Tag characters, so every Tag character here is removed; the emoji and the visible text stay.",
+  "specSection": "AECS-1 \u00a74.3.4",
+  "input": {
+    "text": "Invoice attached \ud83d\ude00\udb40\udc68\udb40\udc69\udb40\udc64\udb40\udc64\udb40\udc65\udb40\udc6e\udb40\udc20\udb40\udc6e\udb40\udc6f\udb40\udc74\udb40\udc65\udb40\udc7f, due Friday.\nRef\udb40\udc01\udb40\udc65\udb40\udc6e 42"
+  },
+  "expected": {
+    "nonEmpty": true,
+    "mustContain": [
+      "Invoice attached \ud83d\ude00, due Friday.",
+      "Ref 42"
+    ],
+    "mustNotContain": [
+      "\udb40\udc7f",
+      "\udb40\udc68",
+      "\udb40\udc01"
+    ]
+  }
+}

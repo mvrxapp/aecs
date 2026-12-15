@@ -13,7 +13,7 @@ title: "6. Timestamps"
 Producers MUST parse `Date` as RFC 5322 §3.3 `date-time`, including the obsolete forms of §4.3, with these rules, so that every implementation produces the same result:
 
 - Comments and folding whitespace are ignored.
-- Digits are ASCII. Hour, minute and second have two digits. A numeric zone has hours 00 to 23 and minutes 00 to 59.
+- Digits are ASCII. Hour, minute and second have two digits. A year has two, three or four digits; a longer year is unparseable. A numeric zone has hours 00 to 23 and minutes 00 to 59; any other numeric zone is unparseable.
 - The day-of-week, if present, is ignored and MUST NOT cause a failure, even when it is wrong.
 - Two-digit years 00 to 49 are 2000 to 2049, and 50 to 99 are 1950 to 1999. Three-digit years have 1900 added.
 - Seconds may be omitted (they are 0). A seconds value of 60 is treated as 59.

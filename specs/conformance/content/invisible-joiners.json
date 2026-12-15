@@ -1,0 +1,15 @@
+{
+  "description": "U+200D (ZWJ) joins emoji and U+200C (ZWNJ) shapes Persian text. The invisible-character rule MUST NOT remove either.",
+  "specSection": "AECS-1 \u00a74.3.4",
+  "input": {
+    "text": "Family \ud83d\udc69\u200d\ud83d\udc69\u200d\ud83d\udc67 photo\nPersian \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 word"
+  },
+  "expected": {
+    "nonEmpty": true,
+    "mustContain": [
+      "Family \ud83d\udc69\u200d\ud83d\udc69\u200d\ud83d\udc67 photo",
+      "Persian \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 word"
+    ],
+    "mustNotContain": []
+  }
+}

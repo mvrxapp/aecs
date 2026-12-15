@@ -5,8 +5,9 @@ Checker for the AECS-1 conformance fixtures in specs/conformance/.
 This is not an implementation of AECS-1. It is an independent, minimal reading of
 AECS-1 §4.1.1 (synthetic Message-IDs), §4.2 (header parsing), §4.3 (rawFull), §5
 (threading) and §6 (timestamps), used only to confirm that the fixtures' "expected" values
-agree with the specification. It also checks the content-preservation fixtures
-(specs/conformance/content/*.json) against the line rules in AECS-1 §4.3.1: every line a
+agree with the specification. It also checks the content fixtures
+(specs/conformance/content/*.json) against the line rules in AECS-1 §4.3.1 and the
+invisible-character rule in §4.3.4: every line a
 fixture requires to be kept must be one the spec forbids removing, and every line it
 requires to be removed must be one the spec allows removing. For whole messages it computes
 only the warnings it can determine from the header section and the top-level body part;
@@ -346,37 +347,92 @@ def decode_unstructured(value: str):
     return "".join(out), fallback
 
 
-def first_mailbox(value: Optional[str]) -> Optional[str]:
-    """The addr-spec of the first mailbox in an address field. Structure is read before any
-    decoding, so text inside quoted strings and encoded words never supplies a delimiter."""
-    if value is None:
-        return None
-    text, quoted, escaped = [], False, False
+def address_entries(value: str) -> list:
+    """Split an address field into entries (§4.2). Each entry is a list of (character,
+    context) pairs, context being "top", "quoted", "comment" or "angle". Commas and the
+    semicolon that ends a group end an entry; a group's colon discards the group name. None
+    of them counts inside a quoted string, a comment or angle brackets, and inside angle
+    brackets only ">" is recognised."""
+    entries, current = [], []
+    context, depth, escaped = "top", 0, False
     for ch in value:
-        if escaped:
-            escaped = False
-            text.append(" ")
-        elif quoted:
-            if ch == "\\":
+        if context == "quoted":
+            current.append((ch, context))
+            if escaped:
+                escaped = False
+            elif ch == "\\":
                 escaped = True
             elif ch == '"':
-                quoted = False
-            text.append(" ")
-        elif ch == '"':
-            quoted = True
-            text.append(" ")
+                context = "top"
+        elif context == "comment":
+            current.append((ch, context))
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    context = "top"
+        elif context == "angle":
+            if ch == ">":
+                context = "top"
+                current.append((ch, "top"))
+            else:
+                current.append((ch, context))
+        elif ch in ",;":
+            entries.append(current)
+            current = []
+        elif ch == ":":
+            current = []
         else:
-            text.append(ch)
-    text = remove_comments("".join(text))
-    angle = re.search(r"<([^<>]*)>", text)
-    if angle:
-        return strip_ws(angle.group(1)) or None
-    if ":" in text:  # group syntax: the members follow the colon
-        text = text.split(":", 1)[1].split(";", 1)[0]
-    for piece in text.split(","):
-        piece = strip_ws(piece)
-        if "@" in piece:
-            return piece
+            if ch == '"':
+                context = "quoted"
+            elif ch == "(":
+                context, depth = "comment", 1
+            elif ch == "<":
+                context = "angle"
+            current.append((ch, context))
+    entries.append(current)
+    return entries
+
+
+def entry_address(entry: list):
+    """(addr-spec, display name or None) of one entry (§4.2)."""
+    for i, (ch, context) in enumerate(entry):
+        if ch == "<" and context == "angle":
+            inner = []
+            for later, later_context in entry[i + 1:]:
+                if later_context != "angle":
+                    break
+                inner.append(later)
+            closed = i + 1 + len(inner) < len(entry)
+            if not closed:
+                break
+            phrase = "".join(c for c, k in entry[:i] if k != "comment")
+            name = strip_ws(decode_unstructured(strip_ws(phrase.replace('"', "")))[0])
+            return strip_ws("".join(inner)), name or None
+    return strip_ws("".join(c for c, k in entry if k != "comment")), None
+
+
+def is_mailbox(addr: str) -> bool:
+    if has_ws_or_control(addr) or "@" not in addr:
+        return False
+    return any(0 < i < len(addr) - 1 for i, ch in enumerate(addr) if ch == "@")
+
+
+def metadata_from(value: Optional[str]) -> Optional[dict]:
+    """metadata.from: the first entry of the first From field that is a mailbox (§4.2).
+    Structure is read before any decoding, so text inside quoted strings and encoded words
+    never supplies a delimiter."""
+    if value is None:
+        return None
+    for entry in address_entries(value):
+        addr, name = entry_address(entry)
+        if is_mailbox(addr):
+            return {"name": name, "email": addr}
     return None
 
 
@@ -425,13 +481,14 @@ def read_message(octets: bytes):
         "references": extract_ids(headers.get("references")),
         "inReplyTo": headers.get("in-reply-to"),
         "messageId": headers.get("message-id"),
-        "from": first_mailbox(headers.get("from")),
+        "from": (metadata_from(headers.get("from")) or {}).get("email"),
         "subject": subject,
         "date": headers.get("date"),
     }
     own_id = valid_message_id(headers.get("message-id"))
     if own_id is None:
         warnings.add("message-id-synthesized")
+    msg["metadataFrom"] = metadata_from(headers.get("from"))
     return msg, own_id, warnings
 
 
@@ -462,6 +519,7 @@ def check_message_fixture(fixture):
     if "rawFull" in want:
         got["rawFull"] = octets.decode("utf-8") if encoding == "utf8" else base64.b64encode(octets).decode("ascii")
     got["threadId"], got["threadIdSource"] = thread_id_and_source(msg)
+    got["metadataFrom"] = msg["metadataFrom"]
     for key, value in want.items():
         if key == "warningsInclude":
             continue
@@ -534,9 +592,65 @@ def classify(lines):
     return kinds
 
 
+# --- AECS-1 §4.3.4 invisible-character rule -----------------------------------------
+
+def is_variation_selector(ch: str) -> bool:
+    return 0xFE00 <= ord(ch) <= 0xFE0F or 0xE0100 <= ord(ch) <= 0xE01EF
+
+
+def is_tag(ch: str) -> bool:
+    return 0xE0000 <= ord(ch) <= 0xE007F
+
+
+def is_flag_tag(ch: str) -> bool:
+    return 0xE0030 <= ord(ch) <= 0xE0039 or 0xE0061 <= ord(ch) <= 0xE007A
+
+
+def emoji_tag_sequence_length(text: str, i: int) -> int:
+    """Length of the emoji tag sequence starting at i, or 0 when there is none."""
+    if text[i] != "\U0001F3F4":
+        return 0
+    j = i + 1
+    while j < len(text) and j - i - 1 < 6 and is_flag_tag(text[j]):
+        j += 1
+    count = j - i - 1
+    if 3 <= count <= 6 and j < len(text) and text[j] == "\U000E007F":
+        return j - i + 1
+    return 0
+
+
+def invisible_rule(text: str) -> str:
+    """The MUST removals of the invisible-character rule, in their order."""
+    text = "".join(ch for ch in text
+                   if not ((ord(ch) < 0x20 and ch not in "\t\n") or 0x7F <= ord(ch) <= 0x9F))
+    out, i = [], 0
+    while i < len(text):
+        length = emoji_tag_sequence_length(text, i)
+        if length:
+            out.append(text[i:i + length])
+            i += length
+            continue
+        if not is_tag(text[i]):
+            out.append(text[i])
+        i += 1
+    kept = []
+    for ch in "".join(out):
+        if is_variation_selector(ch) and kept and is_variation_selector(kept[-1]):
+            continue
+        kept.append(ch)
+    return "".join(kept)
+
+
+# Characters the rule says SHOULD be removed: a producer may or may not keep them.
+OPTIONAL_REMOVALS = set("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200b\u2060\ufeff")
+
+
 def check_content_fixture(fixture):
-    """Return a list of problems; empty means the fixture agrees with §4.3.1."""
-    lines = fixture["input"]["text"].split("\n")
+    """Return a list of problems; empty means the fixture agrees with §4.3.1 and §4.3.4.
+    Lines are classified after the invisible-character rule's MUST removals, the only
+    character-level change §4.3.4 requires; a snippet those removals delete must be dropped."""
+    source = fixture["input"]["text"]
+    lines = invisible_rule(source).split("\n")
     kinds = classify(lines)
     authored = [i for i, k in enumerate(kinds) if k == "authored"]
     last_authored = authored[-1] if authored else -1
@@ -547,15 +661,17 @@ def check_content_fixture(fixture):
 
     for snippet in fixture["expected"].get("mustContain", []):
         idx = owning_lines(snippet)
-        if not idx:
-            problems.append(f"mustContain not in input: {snippet!r}")
+        if any(ch in OPTIONAL_REMOVALS for ch in snippet):
+            problems.append(f"mustContain holds a character a producer may remove: {snippet!r}")
+        elif not idx:
+            problems.append(f"mustContain not in input after the invisible-character rule: {snippet!r}")
         elif authored and not any(kinds[i] == "authored" for i in idx):
             problems.append(f"mustContain is not an authored line, so §4.3.1 allows removing it: {snippet!r}")
     for snippet in fixture["expected"].get("mustNotContain", []):
-        idx = owning_lines(snippet)
-        if not idx:
+        if snippet not in source:
             problems.append(f"mustNotContain not in input: {snippet!r}")
-        for i in idx:
+            continue
+        for i in owning_lines(snippet):
             removable = kinds[i] in ("history", "attribution") or (kinds[i] == "quoted" and i > last_authored)
             if not removable:
                 problems.append(f"mustNotContain is a line §4.3.1 requires keeping: {snippet!r}")

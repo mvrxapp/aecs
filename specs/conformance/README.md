@@ -10,8 +10,8 @@ conformance points in AECS-1 §10, so an implementation can state which profile 
 | [`fixtures/`](./fixtures/) | AECS1-P2, P3 | Decoded header values (threading and timestamps) |
 | [`references/`](./references/) | AECS1-P2 | Raw `References` and `In-Reply-To` header values (§5.2 extraction) |
 | [`dates/`](./dates/) | AECS1-P3 | Raw `Date` header values (§6.1 grammar) |
-| [`messages/`](./messages/) | AECS1-P1, P5 | Raw message octets, base64-encoded |
-| [`content/`](./content/) | AECS1-C3 | Decoded plain-text bodies (§4.3.1 preservation) |
+| [`messages/`](./messages/) | AECS1-P1, P2, P5, P6 | Raw message octets, base64-encoded |
+| [`content/`](./content/) | AECS1-C3, C4 | Decoded plain-text bodies (§4.3.1 preservation, §4.3.4 invisible characters) |
 | [`schema/`](./schema/) | Shape | Valid and invalid `NormalizedEmail` instances for the JSON Schema |
 
 To run the suite against your own implementation, see [DRIVER.md](./DRIVER.md).
@@ -51,7 +51,8 @@ Each file holds `cases`. A references case has `input` (raw `references`, `inRep
 
 `input.rawBase64` is the complete message, base64-encoded so the exact octets survive.
 `expected` lists `messageId`, `threadId`, `threadIdSource`, `rawFullEncoding`, `rawFull`
-where given, and `warningsInclude` (warnings `processing.warnings` MUST contain).
+where given, `metadataFrom` where given (the whole `metadata.from` value, an Address
+object or `null`), and `warningsInclude` (warnings `processing.warnings` MUST contain).
 `charset-fallback` from a body part and `malformed-mime` come from body decoding, so they
 are Content producer checks (AECS1-C1). Where a result depends on a limit the producer
 chooses (MIME depth, part size), a fixture asserts only what AECS-1 requires whatever the
@@ -77,6 +78,11 @@ limit: the object is returned with identifiers from the header section.
 | [`encoded-crlf-subject.json`](./messages/encoded-crlf-subject.json) | Header injection through an encoded CRLF |
 | [`invalid-encoded-word.json`](./messages/invalid-encoded-word.json) | An invalid encoded word stays literal |
 | [`from-no-mailbox.json`](./messages/from-no-mailbox.json) | A `From` with no mailbox gives `metadata.from` null |
+| [`from-multiple-mailboxes.json`](./messages/from-multiple-mailboxes.json) | `ana@example.com, Ben <ben@example.org>`: the first entry wins, not the first `<...>` |
+| [`from-mailer-daemon.json`](./messages/from-mailer-daemon.json) | `MAILER-DAEMON` is not a mailbox: `metadata.from` null |
+| [`from-empty-angle-brackets.json`](./messages/from-empty-angle-brackets.json) | `Mailer <>` is not a mailbox: `metadata.from` null |
+| [`from-incomplete-address.json`](./messages/from-incomplete-address.json) | `a@` is not a mailbox: `metadata.from` null |
+| [`from-group-then-mailbox.json`](./messages/from-group-then-mailbox.json) | `Undisclosed:;, ben@example.org`: the empty group adds nothing |
 | [`charset-utf7.json`](./messages/charset-utf7.json) | UTF-7 is treated as no charset |
 | [`unterminated-boundary.json`](./messages/unterminated-boundary.json) | Missing closing delimiter: object returned, `malformed-mime` |
 | [`deep-multipart.json`](./messages/deep-multipart.json) | Multipart nested 1000 deep |
@@ -96,7 +102,10 @@ limit: the object is returned with identifiers from the header section.
 ```
 
 The expectations are substring checks, not exact output, so implementations can use their
-own heuristics as long as they keep and drop the listed lines.
+own heuristics as long as they keep and drop the listed lines. The `invisible-*` fixtures
+use the same format for the invisible-character rule (AECS-1 §4.3.4): `mustContain` is
+each line of the input with the required removals applied, and `mustNotContain` lists
+characters or sequences that MUST be removed.
 
 | File | Covers |
 |---|---|
@@ -111,6 +120,11 @@ own heuristics as long as they keep and drop the listed lines.
 | [`forwarded-message.json`](./content/forwarded-message.json) | Rule 1: a header block under a forwarded-message marker is forwarded content |
 | [`all-quoted.json`](./content/all-quoted.json) | Rule 6: an all-quoted body falls back to `text` |
 | [`signature-lookalike.json`](./content/signature-lookalike.json) | Rule 5: a signature marker followed by long authored text is a lookalike |
+| [`invisible-tag-after-emoji.json`](./content/invisible-tag-after-emoji.json) | Tag characters after an ordinary emoji, and inside a word, are removed |
+| [`invisible-flag-sequence.json`](./content/invisible-flag-sequence.json) | A valid U+1F3F4 subdivision flag is kept; too short, too long or capital Tag runs are removed |
+| [`invisible-variation-selectors.json`](./content/invisible-variation-selectors.json) | Repeated variation selectors collapse to the first, also across a removed control or Tag |
+| [`invisible-controls.json`](./content/invisible-controls.json) | C0 controls except tab and LF, DEL and C1 controls are removed |
+| [`invisible-joiners.json`](./content/invisible-joiners.json) | ZWJ and ZWNJ are kept |
 
 ### `schema/*.json`
 
@@ -120,7 +134,7 @@ own heuristics as long as they keep and drop the listed lines.
 ## Checking the fixtures themselves
 
 [`verify.py`](./verify.py) is an independent, minimal reading of AECS-1 §4.1.1, §4.2,
-§4.3, §5 and §6 (not an implementation). It confirms every fixture's expected values agree
+§4.3, §4.3.4, §5 and §6 (not an implementation). It confirms every fixture's expected values agree
 with the specification. For whole messages it finds only the warnings it can determine from
 the header section and the top-level body part; a fixture's `warningsInclude` must list
 each of those that applies and nothing it cannot find. It uses only the Python standard library; the `schema/` checks run when

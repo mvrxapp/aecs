@@ -44,8 +44,8 @@ A producer is not required to populate every level; whatever it populates follow
 | `fixtures/` | AECS1-P2, P3 (decoded header input) |
 | `references/` | AECS1-P2 (`References` extraction from raw header values) |
 | `dates/` | AECS1-P3 (RFC 5322 `Date` grammar) |
-| `messages/` | AECS1-P1, P5, P6 (raw message octets); C1 where a fixture expects a body-decoding warning |
-| `content/` | AECS1-C3 |
+| `messages/` | AECS1-P1, P2, P5, P6 (raw message octets, including `metadata.from`); C1 where a fixture expects a body-decoding warning |
+| `content/` | AECS1-C3; C4 for the invisible-character rule (`invisible-*` files) |
 | `schema/` | Object shape: valid and invalid instances |
 
 `specs/schema/normalized-email.schema.json` checks the shape and nullability of an object. It does not check derivations.
