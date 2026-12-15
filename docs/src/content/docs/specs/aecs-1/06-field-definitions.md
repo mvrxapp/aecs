@@ -3,7 +3,7 @@ title: "4. Field Definitions"
 ---
 
 
-**Absent and null.** A producer MUST represent an unpopulated optional field either by omitting it or by `null`. A consumer MUST treat omission and `null` identically. This applies to every optional property, including objects. Where this document defines a property as an array, a producer that populates it MUST use an array (empty when there is nothing to list), never `null`.
+**Absent and null.** A producer MUST represent an unpopulated optional field by omitting it or, where its type includes null, by `null`. A consumer MUST treat omission and `null` identically for every optional property, including objects. Where this document defines a property as an array, a producer that populates it MUST use an array (empty when there is nothing to list), never `null`.
 
 ### 4.1 Top-Level
 
@@ -11,13 +11,13 @@ title: "4. Field Definitions"
 |---|---|---|---|
 | `messageId` | string | **Yes** | The `Message-ID` header, normalised per [§5.1](/aecs/specs/aecs-1/07-threading/#51-validity-of-a-message-id). When the header is absent or not valid, a synthetic ID per [§4.1.1](/aecs/specs/aecs-1/06-field-definitions/#411-synthetic-messageid). |
 | `threadId` | string | **Yes** | Conversation identifier, derived per [§5](/aecs/specs/aecs-1/07-threading/). |
-| `metadata` | object | No | Parsed header fields ([§4.2](/aecs/specs/aecs-1/06-field-definitions/#42-metadata)). |
-| `content` | object | No | The body at several processing levels ([§4.3](/aecs/specs/aecs-1/06-field-definitions/#43-content)). |
-| `thread` | object | No | Threading headers and position ([§4.4](/aecs/specs/aecs-1/06-field-definitions/#44-thread)). |
+| `metadata` | object \| null | No | Parsed header fields ([§4.2](/aecs/specs/aecs-1/06-field-definitions/#42-metadata)). |
+| `content` | object \| null | No | The body at several processing levels ([§4.3](/aecs/specs/aecs-1/06-field-definitions/#43-content)). |
+| `thread` | object \| null | No | Threading headers and position ([§4.4](/aecs/specs/aecs-1/06-field-definitions/#44-thread)). |
 | `attachments` | array | No | One entry per attachment ([§4.5](/aecs/specs/aecs-1/06-field-definitions/#45-attachments)). |
-| `processing` | object | No | How this object was produced ([§4.6](/aecs/specs/aecs-1/06-field-definitions/#46-processing)). |
-| `signals` | object | No | Deterministic facts for decision logic ([§4.7](/aecs/specs/aecs-1/06-field-definitions/#47-signals)). |
-| `security` | object | No | Verified security facts ([§4.8](/aecs/specs/aecs-1/06-field-definitions/#48-security)). |
+| `processing` | object \| null | No | How this object was produced ([§4.6](/aecs/specs/aecs-1/06-field-definitions/#46-processing)). |
+| `signals` | object \| null | No | Deterministic facts for decision logic ([§4.7](/aecs/specs/aecs-1/06-field-definitions/#47-signals)). |
+| `security` | object \| null | No | Verified security facts ([§4.8](/aecs/specs/aecs-1/06-field-definitions/#48-security)). |
 
 **Identity scope.** `messageId` and `threadId` are chosen or influenced by the sender. They are not globally unique, and a `threadId` is meaningful only within one mailbox. The same `messageId` can legitimately arrive in several mailboxes, and two different messages can carry the same `messageId`. A consumer MUST NOT use either value alone as a global key, and SHOULD treat a second arrival of a `messageId` with different content as a conflict to keep, not a duplicate to drop.
 
@@ -60,8 +60,9 @@ Header rules:
 - Encoded words (RFC 2047) and raw UTF-8 header values (RFC 6532) MUST be decoded to Unicode. A header field whose octets are not valid UTF-8 is decoded as `windows-1252`, and the producer MUST add `charset-fallback` to `processing.warnings`. The charset of an encoded word is resolved and decoded as for a text leaf ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)).
 - Structure is parsed before decoding: decoded text never supplies a delimiter, and encoded words are not decoded inside an addr-spec or a Message-ID. A syntactically invalid encoded word stays literal.
 - When a header that RFC 5322 or MIME allows only once (`From`, `Sender`, `Reply-To`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition`) occurs more than once in the message header or in a MIME part header, a producer MUST use the first occurrence and MUST add `duplicate-header` to `processing.warnings`.
-- Group syntax (`Team: a@example.com, b@example.com;`) is flattened into its member addresses. An empty group contributes nothing.
-- When `From` lists several mailboxes, `from` is the first. A consumer that needs all authors reads `rawFull`. When `From` holds no RFC 5322 mailbox, `metadata.from` is `null`.
+- Address fields are read as entries. Entries are split on commas outside quoted strings, comments and angle brackets. An entry's addr-spec is the text inside its `<...>`, otherwise the entry with comments removed, trimmed. It is a mailbox only if it has no whitespace or control character and an `@` with a character on each side; other entries are skipped. Inside `<...>` only `>` is recognised, and it ends the brackets; an entry with more than one `<...>` uses the first. Trimming removes Unicode White_Space from both ends of either form, and whitespace means White_Space, as in [§5](/aecs/specs/aecs-1/07-threading/).
+- Group syntax (`Team: a@example.com, b@example.com;`) is flattened into its member addresses: outside quoted strings, comments and angle brackets, a `:` discards the text before it in the current entry (the group name), and a `;` ends the current entry. An empty group contributes nothing. For example, `Team:;, b@example.org` holds one mailbox, `b@example.org`.
+- `metadata.from` is the first mailbox in the first `From` field. A consumer that needs all authors reads `rawFull`. When `From` holds no mailbox (for example `MAILER-DAEMON`, `Mailer <>` or `a@`), `metadata.from` is `null`.
 - `autoSubmitted`, `listId`, `replyTo` and `sender` are sender-asserted, like every header. They are useful for routing and loop prevention ([§7.2](/aecs/specs/aecs-1/09-security-considerations/#72-consumer-requirements)) and carry no trust.
 
 ### 4.3 `content`
@@ -111,13 +112,13 @@ The markers above are English-language patterns. Clients in other languages use 
 A producer that parses MIME MUST select the body as follows. A **text leaf** is a `text/plain` or `text/html` part whose `Content-Disposition` is not `attachment` and which has no filename.
 
 1. Walk the MIME tree depth-first, in order.
-2. In `multipart/alternative`, select the alternative that contains a non-empty `text/plain` text leaf, searching nested multiparts. If there is none, select the alternative that contains a `text/html` text leaf. Unselected `text/plain` and `text/html` alternatives are neither body nor attachments. Any other unselected alternative (for example `text/calendar`) is an attachment.
+2. In `multipart/alternative`, select the first alternative, in order, that contains a non-empty `text/plain` text leaf, searching nested multiparts. If there is none, select the first alternative that contains a `text/html` text leaf. Unselected `text/plain` and `text/html` alternatives are neither body nor attachments. Any other unselected alternative (for example `text/calendar`) is an attachment.
 3. In `multipart/signed`, process only the first part. The signature part is not an attachment; a producer that verifies it records the result in `security.signatures` ([§4.8](/aecs/specs/aecs-1/06-field-definitions/#48-security)).
 4. In any other multipart, process the parts in order. Every text leaf is part of the body, in order, separated by one blank line.
 5. Every other leaf is an attachment ([§4.5](/aecs/specs/aecs-1/06-field-definitions/#45-attachments)), including `message/rfc822` (not descended into), `text/calendar`, `application/ms-tnef`, and encrypted content the producer does not decrypt (`multipart/encrypted`, `application/pkcs7-mime`).
 6. A message with no MIME structure is a single `text/plain` leaf.
 
-`content.text` is built from the selected text leaves. A selected `text/html` leaf contributes its text rendering ([§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html)). `processing.textSource` is `"text/html"` when any selected leaf is HTML, otherwise `"text/plain"`. `content.html` is the selected `text/html` leaf or, when `text/plain` was selected, its `text/html` alternative; otherwise `null`.
+`content.text` is built from the selected text leaves. A selected `text/html` leaf contributes its text rendering ([§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html)). `processing.textSource` is `"text/html"` when any selected leaf is HTML, otherwise `"text/plain"`. `content.html` is the first selected `text/html` leaf or, when `text/plain` was selected, the first `text/html` text leaf among the unselected alternatives; otherwise `null`.
 
 When no text leaf is selected (for example an encrypted body the producer does not decrypt), `text`, `clean`, `forAI` and `segments` are absent or `null`, and the producer MUST add `opaque-body` to `processing.warnings`. A producer that decrypts MUST record that in `security.encryption`.
 
@@ -135,6 +136,8 @@ When `text` is derived from HTML:
 
 - Content of `<head>`, `<title>`, `<style>`, `<script>`, `<template>`, comments, elements with the `hidden` attribute and elements with an inline style of `display:none` or `visibility:hidden` MUST NOT appear in `text`, `clean`, `forAI` or `segments`.
 - Content hidden by an inline style of `font-size:0` or `opacity:0` SHOULD be removed.
+- An inline style is the element's `style` attribute, after character references are decoded. To match it, remove CSS comments (`/*` to the next `*/`, or to the end), split the rest into declarations on `;`, and split each declaration at its first `:`. Trim the name and the value of ASCII whitespace, remove a trailing `!important` (compared ASCII case-insensitively) from the value and trim it again. The declaration matches when the name and the value equal a listed name and value, compared ASCII case-insensitively. So `/**/display:none`, `DISPLAY : None` and `display:none !important` all match. For `font-size`, `0` followed by any unit also matches.
+- Content hidden only by a style sheet (a `<style>` rule, a class or an external sheet) is not covered by these rules and can remain in the derived text. A producer MAY detect it and treat it as hidden.
 - When a producer drops content because it is hidden (the `hidden` attribute or one of the inline styles above), it MUST add `hidden-content` to `processing.warnings`. A producer that detects hidden content and keeps it SHOULD add it too.
 - `<blockquote>` content MUST become lines prefixed with `> `, so that [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) applies.
 - Block elements and `<br>` become line breaks. Character references are decoded.
@@ -155,13 +158,13 @@ Wrapping content for a particular model or prompt is a rendering step outside th
 
 **Truncation.** Length limits are counted in Unicode code points, and a producer chooses its own limit; this document sets no default. Truncation MUST NOT split a code point or remove an authored line except by the cut itself. When a producer cuts `forAI`, it MUST set `processing.forAITruncated` to `true` and MUST place the line `[truncated]` at each cut point. A producer SHOULD reduce content in this order: quoted context kept under [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) rule 3; then forwarded content beyond its start; then the middle of the remaining authored text, keeping its beginning and end. Consumers MUST rely on `processing.forAITruncated` to detect truncation, because a sender can type `[truncated]`.
 
-**Invisible characters.** In `clean`, `forAI` and `segments`, a producer MUST remove:
+**Invisible characters.** In `clean`, `forAI` and `segments`, a producer MUST remove, in this order, each step applying to the result of the one before:
 
-- Unicode Tag characters (U+E0000 to U+E007F), except in an emoji tag sequence: U+1F3F4, then 3 to 6 characters from U+E0030 to U+E0039 or U+E0061 to U+E007A, then U+E007F. Such a sequence is kept whole; every other Tag character is removed.
-- C0 controls (U+0000 to U+001F) except tab (U+0009) and LF (U+000A), DEL (U+007F) and C1 controls (U+0080 to U+009F).
-- Every variation selector (U+FE00 to U+FE0F, U+E0100 to U+E01EF) that directly follows another variation selector, so that at most one follows a base character.
+1. C0 controls (U+0000 to U+001F) except tab (U+0009) and LF (U+000A), DEL (U+007F) and C1 controls (U+0080 to U+009F).
+2. Unicode Tag characters (U+E0000 to U+E007F), except in an emoji tag sequence: U+1F3F4, then 3 to 6 characters from U+E0030 to U+E0039 or U+E0061 to U+E007A, then U+E007F. Such a sequence is kept whole; every other Tag character is removed.
+3. Every variation selector (U+FE00 to U+FE0F, U+E0100 to U+E01EF) that directly follows another variation selector, so that at most one follows a base character. Any optional removal below is done before this step.
 
-It SHOULD remove bidirectional controls (U+202A to U+202E, U+2066 to U+2069) and U+200B, U+2060 and U+FEFF. It MUST NOT remove U+200C or U+200D, which some scripts and emoji need. This is the **invisible-character rule**. `text` remains a faithful decoding.
+It SHOULD remove bidirectional controls (U+202A to U+202E, U+2066 to U+2069) and U+200B, U+2060 and U+FEFF. It MUST NOT remove U+200C or U+200D, which some scripts and emoji need, and MUST NOT remove or change any other character under this rule. This is the **invisible-character rule**. `text` remains a faithful decoding. The fixtures in `specs/conformance/content/` whose names start with `invisible-` test it.
 
 #### 4.3.5 `segments`
 
@@ -231,9 +234,9 @@ Other warnings MUST use the `x_` prefix ([§9](/aecs/specs/aecs-1/11-extensibili
 
 | Field | Type | Derivation |
 |---|---|---|
-| `isReply` | boolean | `thread.inReplyTo` is non-null or `thread.references` is non-empty. |
-| `isForward` | boolean | `content.segments` contains a `forwarded` segment, or `clean` contains a forwarded-message marker. |
-| `hasListUnsubscribe` | boolean | A `List-Unsubscribe` header (RFC 2369) is present. |
+| `isReply` | boolean \| null | `thread.inReplyTo` is non-null or `thread.references` is non-empty. |
+| `isForward` | boolean \| null | `content.segments` contains a `forwarded` segment, or `clean` contains a forwarded-message marker. |
+| `hasListUnsubscribe` | boolean \| null | A `List-Unsubscribe` header (RFC 2369) is present. |
 
 Signals derived from headers are as sender-controlled as the headers.
 

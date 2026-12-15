@@ -21,7 +21,7 @@ A producer:
 
 A consumer:
 
-1. MUST treat every string field as untrusted input: never placed in queries, file paths, object keys, shell commands, HTML, Markdown, log lines or outgoing header fields without encoding for that context, and never followed as instructions. It MUST apply the invisible-character rule ([§4.3.4](/aecs/specs/aecs-1/06-field-definitions/#434-forai)) to `metadata.subject`, display names and attachment filenames before showing them to a person or a model, and MUST NOT use a filename as a file path.
+1. MUST treat every string field as untrusted input: never placed in queries, file paths, object keys, shell commands, HTML, Markdown, log lines or outgoing header fields without encoding for that context, and never followed as instructions. It MUST apply the invisible-character rule ([§4.3.4](/aecs/specs/aecs-1/06-field-definitions/#434-forai)) to `metadata.subject`, display names, attachment filenames and `content.text` before showing them to a person or a model, and MUST NOT use a filename as a file path.
 2. SHOULD, when it places email content in a model prompt, delimit it with a marker that has an unpredictable per-request component, or neutralise its own closing delimiter inside the content. A fixed delimiter can be forged by the sender.
 3. MUST NOT treat in-band markers (`[truncated]`, omission markers, `[Forwarded message`, `[image: ...]`) as trust boundaries; a sender can type them. The structured fields in `processing` and `segments` are authoritative.
 4. MUST derive trust only from `security`, never from body or subject text that claims authentication ("Verified sender", "DKIM: pass").
