@@ -64,7 +64,7 @@ class Clean(unittest.TestCase):
         self.assertEqual(clean_text(text).clean, text)
 
     def test_history_under_a_divider(self):
-        text = "Yes.\n\n*****\nFrom: A <a@x>\nDate: today\n\nOld text"
+        text = "Yes.\n\n*****\nFrom: A <a@example.net>\nDate: today\n\nOld text"
         self.assertEqual(clean_text(text).clean, "Yes.")
 
     def test_invisible_characters(self):
@@ -78,7 +78,7 @@ class Clean(unittest.TestCase):
 
     def test_segments_partition_clean(self):
         text = ("Intro line.\n\n> q1\n> q2\nAnswer.\n\n---------- Forwarded message ---------\n"
-                "From: V <v@x>\nSubject: S\n\nBody of forward.")
+                "From: V <v@example.net>\nSubject: S\n\nBody of forward.")
         result = clean_text(text)
         self.assertEqual("\n".join(s["text"] for s in result.segments), result.clean)
         self.assertEqual(result.segments[-1]["kind"], "forwarded")
@@ -106,13 +106,13 @@ class ForAI(unittest.TestCase):
         self.assertEqual(for_ai, "[truncated]\nShort answer.")
 
     def test_forwarded_content_beyond_its_start_goes_next(self):
-        text = "FYI.\n\n---------- Forwarded message ---------\nFrom: V <v@x>\n\n" + "\n".join(
+        text = "FYI.\n\n---------- Forwarded message ---------\nFrom: V <v@example.net>\n\n" + "\n".join(
             f"Line {n} of the forward." for n in range(40))
         result = clean_text(text)
         for_ai, truncated = derive_for_ai(result.clean, result.lines, limit=120)
         self.assertTrue(truncated)
         self.assertLessEqual(len(for_ai), 120)
-        self.assertTrue(for_ai.startswith("FYI.\n\n[Forwarded message] From: V <v@x>"))
+        self.assertTrue(for_ai.startswith("FYI.\n\n[Forwarded message] From: V <v@example.net>"))
         self.assertTrue(for_ai.endswith("[truncated]"))
 
     def test_image_placeholders(self):
@@ -138,8 +138,8 @@ class Html(unittest.TestCase):
         self.assertEqual(text, "Yes.\n\n> Did it ship?")
 
     def test_links(self):
-        text, _ = html_to_text('<a href="https://e.com/x">Click</a> <a href="https://e.com">https://e.com</a>')
-        self.assertEqual(text, "Click <https://e.com/x> https://e.com")
+        text, _ = html_to_text('<a href="https://example.org/x">Click</a> <a href="https://example.org">https://example.org</a>')
+        self.assertEqual(text, "Click <https://example.org/x> https://example.org")
 
     def test_unclosed_head_does_not_hide_the_body(self):
         self.assertEqual(html_to_text("<head><meta charset=utf-8><p>Body text")[0], "Body text")

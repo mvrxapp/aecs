@@ -7,34 +7,34 @@ import re
 import unicodedata
 from typing import Iterable, List, Optional, Tuple
 
-from .headers import remove_comments, unfold
+from .headers import WHITE_SPACE, remove_comments, unfold
 
-_BRACKETED = re.compile(r"<([^<>\s]+)>")
-_SPLIT = re.compile(r"[\s,]+")
+_WS_CLASS = "".join(re.escape(ch) for ch in WHITE_SPACE)
+_BRACKETED = re.compile(f"<([^<>{_WS_CLASS}]+)>")
+_SPLIT = re.compile(f"[{_WS_CLASS},]+")
+_WS_OR_CONTROL = re.compile(f"[{_WS_CLASS}\x00-\x1f\x7f-\x9f]")
 _LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
-# ECMAScript's whitespace set, so trimming matches the other example implementations.
-_TRIM = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006"
-         "\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
 
 
 def strip_id(raw: str) -> str:
-    """Trim surrounding whitespace and one optional pair of enclosing angle brackets."""
-    value = raw.strip()
-    if value.startswith("<") and value.endswith(">"):
-        value = value[1:-1].strip()
+    """Trim surrounding whitespace, then strip one optional pair of enclosing angle brackets."""
+    value = raw.strip(WHITE_SPACE)
+    if len(value) >= 2 and value.startswith("<") and value.endswith(">"):
+        value = value[1:-1]
     return value
 
 
 def valid_message_id(raw: Optional[str]) -> Optional[str]:
     """§5.1: the normalised ID when valid, else ``None``.
 
-    Deliberately the minimal test only: exactly one ``@`` with a character on each side.
-    §5.1 forbids the threadId result depending on any stricter grammar.
+    Deliberately the minimal test only: no whitespace or control character, and exactly one
+    ``@`` with a character on each side. §5.1 forbids the threadId result depending on any
+    stricter grammar.
     """
     if not isinstance(raw, str) or not raw:
         return None
     value = strip_id(unfold(raw))
-    if value.count("@") != 1:
+    if not value or _WS_OR_CONTROL.search(value) or value.count("@") != 1:
         return None
     left, right = value.split("@", 1)
     if not left or not right:
@@ -50,15 +50,19 @@ def extract_ids(value: Optional[str]) -> List[str]:
     found = _BRACKETED.findall(text)
     if found:
         return found
-    return [piece for piece in _SPLIT.split(text) if piece]
+    return [piece for piece in _SPLIT.split(text)
+            if piece and "<" not in piece and ">" not in piece]
 
 
 def fallback_thread_id(from_email: Optional[str], subject: Optional[str],
                        date: Optional[str]) -> str:
-    """§5.3 rule 4 with the §5.5 encoding. ``date`` is ``metadata.date`` (already UTC ISO)."""
+    """§5.3 rule 4 with the §5.5 encoding. ``date`` is ``metadata.date`` (already UTC ISO).
+
+    ``str.lower()`` is the full default case mapping, final sigma included.
+    """
     parts = (
-        (from_email or "").strip(_TRIM).lower(),
-        (subject or "").strip(_TRIM).lower(),
+        (from_email or "").lower(),
+        (subject or "").strip(WHITE_SPACE).lower(),
         date or "",
     )
     basis = ":".join(unicodedata.normalize("NFC", _LONE_SURROGATE.sub("\ufffd", part))

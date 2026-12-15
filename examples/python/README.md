@@ -41,6 +41,7 @@ The pieces are usable on their own: `thread_id`, `extract_ids`, `valid_message_i
 |---|---|
 | `aecs/threads.py` | Message-ID validity, `References` extraction, `threadId` and its source, the fallback hash, synthetic IDs |
 | `aecs/dates.py` | The `Date` grammar and UTC instants |
+| `aecs/headers.py` | Header fields read from the octets, per-field charset, unfolding, comments and encoded words |
 | `aecs/content.py` | `clean`, `segments`, `forAI`, truncation and invisible characters |
 | `aecs/htmltext.py` | Text from HTML, with hidden content dropped |
 | `aecs/charsets.py` | Charset labels resolved as the WHATWG Encoding Standard does |

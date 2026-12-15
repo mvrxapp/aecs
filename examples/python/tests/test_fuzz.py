@@ -16,10 +16,10 @@ ROUNDS = int(os.environ.get("AECS_FUZZ_ROUNDS", "150"))
 INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
 SEEDS = [
-    b"From: a@x.com\r\nMessage-ID: <s1@x>\r\nContent-Type: multipart/alternative; boundary=A\r\n\r\n"
+    b"From: a@example.com\r\nMessage-ID: <s1@example.net>\r\nContent-Type: multipart/alternative; boundary=A\r\n\r\n"
     b"--A\r\nContent-Type: text/plain; format=flowed; charset=utf-8\r\n\r\nHi \r\nthere\r\n> q\r\n"
     b"--A\r\nContent-Type: text/html; charset=windows-1252\r\n\r\n<p hidden>x</p><blockquote>q</blockquote>\x93\r\n--A--\r\n",
-    b"From: =?utf-8?b?w6k=?= <b@x.com>\r\nReferences: <r1@x> (c) <r2@x>\r\nDate: Mon, 29 Jun 2026 14:32 PDT\r\n"
+    b"From: =?utf-8?b?w6k=?= <b@example.com>\r\nReferences: <r1@example.net> (c) <r2@example.net>\r\nDate: Mon, 29 Jun 2026 14:32 PDT\r\n"
     b"Content-Type: multipart/mixed; boundary=M\r\n\r\n--M\r\nContent-Type: text/plain; charset=koi8-r\r\n\r\n\xc1\xc2\r\n"
     b"--M\r\nContent-Type: message/rfc822\r\n\r\nSubject: inner\r\n\r\nhi\r\n"
     b"--M\r\nContent-Type: application/octet-stream; name*=utf-8''%E2%82%AC.bin\r\nContent-Transfer-Encoding: base64\r\n\r\n!!notbase64\r\n--M--\r\n",

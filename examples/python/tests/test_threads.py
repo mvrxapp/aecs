@@ -38,8 +38,13 @@ class Rules(unittest.TestCase):
         self.assertIsNone(valid_message_id("<a@>"))
         self.assertIsNone(valid_message_id(""))
         self.assertIsNone(valid_message_id(None))
-        # §5.1: no stricter grammar may change the result, so this counts as valid.
-        self.assertEqual(valid_message_id("<a@b> (comment)"), "<a@b> (comment)")
+        # §5.1: whitespace and control characters make a value invalid, so a whole value
+        # with a comment falls through to the next rule.
+        self.assertIsNone(valid_message_id("<a@b> (comment)"))
+        self.assertIsNone(valid_message_id("<a b@c>"))
+        self.assertIsNone(valid_message_id("<a\x00b@c>"))
+        self.assertIsNone(valid_message_id("< a@b >"))
+        self.assertEqual(valid_message_id("\u2003<a@b>\u0085"), "a@b")
 
     def test_ids_are_case_sensitive(self):
         self.assertEqual(thread_id("<X@Example.com>", None, [], None, None, None)[0], "X@Example.com")
@@ -62,6 +67,8 @@ class Rules(unittest.TestCase):
         self.assertEqual(extract_ids("a@b,,  c@d"), ["a@b", "c@d"])
         self.assertEqual(extract_ids(None), [])
         self.assertEqual(extract_ids("  "), [])
+        self.assertEqual(extract_ids("<a1 @b> c@d"), ["c@d"])  # pieces with < or > are dropped
+        self.assertEqual(extract_ids("<a@b> (unclosed <c@d>"), ["a@b"])
 
     def test_synthetic_id_hashes_octets(self):
         self.assertEqual(synthetic_message_id(b""), "generated-e3b0c44298fc1c149afbf4c8996fb924@aecs.local")
