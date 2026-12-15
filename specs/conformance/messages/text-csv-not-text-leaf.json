@@ -1,0 +1,17 @@
+{
+  "description": "A top-level text/csv part is not a text leaf (only text/plain and text/html are), so it is an attachment, nothing is decoded as body text and its non-UTF-8 octet adds no charset-fallback. No text leaf is selected, so opaque-body is added.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFByaWNlcw0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNzdi0xQGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0L2NzdjsgY2hhcnNldD14LXVua25vd24NCg0KaXRlbSxwcmljZQ0KY2Fm6Sw0DQo="
+  },
+  "expected": {
+    "messageId": "csv-1@example.com",
+    "threadId": "csv-1@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFByaWNlcw0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNzdi0xQGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0L2NzdjsgY2hhcnNldD14LXVua25vd24NCg0KaXRlbSxwcmljZQ0KY2Fm6Sw0DQo=",
+    "warningsInclude": [
+      "opaque-body"
+    ]
+  }
+}

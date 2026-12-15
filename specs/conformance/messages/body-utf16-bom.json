@@ -1,0 +1,22 @@
+{
+  "description": "A text/plain body labelled windows-1252 whose octets start with FF FE: the byte order mark selects UTF-16LE over the label and is removed, so content.text is 'Hello Alex'. A known label overridden by a byte order mark is not a charset fallback. The octets hold 0x00, so rawFull is base64.",
+  "specSection": "AECS-1 §4.3, §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IEhlbGxvDQpEYXRlOiBNb24sIDI5IEp1biAyMDI2IDA5OjE1OjAwICswODAwDQpNZXNzYWdlLUlEOiA8Ym9tLTJAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9d2luZG93cy0xMjUyDQoNCv/+SABlAGwAbABvACAAQQBsAGUAeAA="
+  },
+  "expected": {
+    "messageId": "bom-2@example.com",
+    "threadId": "bom-2@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IEhlbGxvDQpEYXRlOiBNb24sIDI5IEp1biAyMDI2IDA5OjE1OjAwICswODAwDQpNZXNzYWdlLUlEOiA8Ym9tLTJAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9d2luZG93cy0xMjUyDQoNCv/+SABlAGwAbABvACAAQQBsAGUAeAA=",
+    "textMustContain": [
+      "Hello Alex"
+    ],
+    "textMustNotContain": [
+      "﻿",
+      "\u0000"
+    ],
+    "warningsInclude": []
+  }
+}

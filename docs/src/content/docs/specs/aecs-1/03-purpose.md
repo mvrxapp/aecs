@@ -3,7 +3,7 @@ title: "1. Purpose"
 ---
 
 
-Raw email is noisy, inconsistently encoded, and poorly suited to direct consumption by AI systems. A single message may contain quoted reply chains, HTML markup, MIME multipart boundaries, transfer encodings, legacy header formats and content that a human never sees.
+Raw email is noisy, inconsistently encoded, and poorly suited to direct consumption by AI systems. A single message can contain quoted reply chains, HTML markup, MIME multipart boundaries, transfer encodings, legacy header formats and content that a human never sees.
 
 AECS-1 defines a normalised representation that:
 

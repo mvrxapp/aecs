@@ -1,0 +1,18 @@
+{
+  "description": "iso-8859-8-i is a WHATWG label (encoding ISO-8859-8-I), which every producer supports: 0xE0 is U+05D0. No Message-ID, so rule 4 hashes 'sam@example.com:א:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §4.3.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6ID0/aXNvLTg4NTktOC1pP1E/PUUwPz0NCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpTaGFsb20uDQo="
+  },
+  "expected": {
+    "messageId": "generated-8ea36b01be5918041bfbc17246a0c691@aecs.local",
+    "threadId": "7975890cc5958cde3e6a1e3b056bc3d5c39a56ac31ec5716f70f4b9aaad07fda",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: =?iso-8859-8-i?Q?=E0?=\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nShalom.\r\n",
+    "metadataSubject": "א",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

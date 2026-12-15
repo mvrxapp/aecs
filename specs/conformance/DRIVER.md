@@ -17,6 +17,14 @@ Every request has an `op`. A driver answers each request with exactly one line.
 | `normalize` | `rawBase64` (a complete message) | `email` (a `NormalizedEmail`) |
 | `clean` | `text` (a decoded plain-text body) | `clean`, `forAI` |
 
+In a `threadId` request, `references` holds raw `References` header values: the driver
+extracts the Message-IDs from each element in order (AECS-1 §5.2) and uses them all, in that
+order, as the extracted `References` list. `messageId` and `inReplyTo` are raw header values,
+tested whole (AECS-1 §5.1, §5.3); `from` is the address only; `subject` is the decoded subject.
+
+Each response is one line of JSON ending in LF. A driver MUST escape U+2028 and U+2029 in
+its output (as `\u2028` and `\u2029`), and a runner MUST split responses only on LF.
+
 A driver that does not support an operation answers `{"unsupported": true}`, and the
 runner reports those fixtures as not claimed rather than failed. A driver that fails on a
 request answers `{"error": "message"}`.

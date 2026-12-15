@@ -1,0 +1,21 @@
+{
+  "description": "A first line 'From sam@example.com Mon Jun 29 2026' (an mbox separator without a time, so no colon) is neither a field nor a continuation: it is skipped, the header section continues and malformed-mime is added. metadata.from comes from the From field below it.",
+  "specSection": "AECS-1 §4.2",
+  "input": {
+    "rawBase64": "RnJvbSBzYW1AZXhhbXBsZS5jb20gTW9uIEp1biAyOSAyMDI2DQpGcm9tOiBTYW0gPHNhbUBleGFtcGxlLmNvbT4NClRvOiBBbGV4IDxhbGV4QGV4YW1wbGUub3JnPg0KU3ViamVjdDogU3RhdHVzDQpEYXRlOiBNb24sIDI5IEp1biAyMDI2IDA5OjE1OjAwICswODAwDQpNZXNzYWdlLUlEOiA8bWJveC0xQGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PVVURi04DQoNClN0YXR1cy4NCg=="
+  },
+  "expected": {
+    "messageId": "mbox-1@example.com",
+    "threadId": "mbox-1@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From sam@example.com Mon Jun 29 2026\r\nFrom: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Status\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <mbox-1@example.com>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nStatus.\r\n",
+    "metadataFrom": {
+      "name": "Sam",
+      "email": "sam@example.com"
+    },
+    "warningsInclude": [
+      "malformed-mime"
+    ]
+  }
+}

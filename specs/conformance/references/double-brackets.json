@@ -1,0 +1,21 @@
+{
+  "description": "References '<<root@example.com>>' extracts 'root@example.com' (the substring between the inner brackets), while a Message-ID '<<root@example.com>>' is 'root@example.com' with one pair removed, '<root@example.com>' (messages/message-id-double-brackets.json). The two never match, a known divergence.",
+  "specSection": "AECS-1 §5.1, §5.2, §5.4",
+  "cases": [
+    {
+      "name": "double-brackets-in-references",
+      "input": {
+        "references": "<<root@example.com>>",
+        "messageId": "<reply@example.com>"
+      },
+      "expected": {
+        "references": [
+          "root@example.com"
+        ],
+        "inReplyTo": null,
+        "threadId": "root@example.com",
+        "threadIdSource": "references"
+      }
+    }
+  ]
+}
