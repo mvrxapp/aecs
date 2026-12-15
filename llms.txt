@@ -1,0 +1,40 @@
+# AECS
+
+> AECS-1 is an open, implementation-neutral specification (CC0 1.0) for turning one raw RFC 5322/MIME email into a deterministic, AI-ready JSON object, NormalizedEmail. This repository holds the specification, a JSON Schema, language-neutral conformance fixtures with a driver contract and runner, and example implementations in TypeScript, Python and Rust.
+
+The specification is the only normative text. Everything under examples/, guides/ and conformance/ is an example or tooling; where one disagrees with the specification, the specification is right. Version 1.2.0 is a draft; 1.1.1 is the current stable release. Verify any implementation with `node conformance/run.mjs -- <driver command>` from the repository root.
+
+## Specification
+
+- [AECS-1 specification](https://raw.githubusercontent.com/mvrxapp/aecs/main/specs/AECS-1-ai-email-consumption.md): the normative text; read §3, §4, §5, §6, §7 and §10 first
+- [JSON Schema](https://raw.githubusercontent.com/mvrxapp/aecs/main/specs/schema/normalized-email.schema.json): draft 2020-12 schema for the NormalizedEmail shape
+- [Specifications index](https://raw.githubusercontent.com/mvrxapp/aecs/main/specs/README.md): status of AECS-1 and the companion outlines
+
+## Conformance
+
+- [Conformance suite](https://raw.githubusercontent.com/mvrxapp/aecs/main/specs/conformance/README.md): fixture formats and the conformance points each group covers
+- [Driver contract](https://raw.githubusercontent.com/mvrxapp/aecs/main/specs/conformance/DRIVER.md): the stdin/stdout JSON protocol a driver implements in any language
+- [Conformance runner](https://raw.githubusercontent.com/mvrxapp/aecs/main/conformance/run.mjs): runs every fixture against a driver command
+- [Fixture checker](https://raw.githubusercontent.com/mvrxapp/aecs/main/specs/conformance/verify.py): confirms the fixtures agree with the specification
+
+## Examples
+
+- [TypeScript example](https://raw.githubusercontent.com/mvrxapp/aecs/main/examples/typescript/README.md): the @mvrx/aecs package and its driver
+- [Python example](https://raw.githubusercontent.com/mvrxapp/aecs/main/examples/python/README.md): standard-library implementation and driver
+- [Rust example](https://raw.githubusercontent.com/mvrxapp/aecs/main/examples/rust/README.md): aecs-example crate and aecs-driver binary
+- [Storage examples](https://raw.githubusercontent.com/mvrxapp/aecs/main/examples/storage/README.md): schemas for D1/SQLite, PostgreSQL, MySQL, MongoDB and DynamoDB
+
+## Working in this repository
+
+- [AGENTS.md](https://raw.githubusercontent.com/mvrxapp/aecs/main/AGENTS.md): agent entry point, checks and change rules
+- [CONTRIBUTING.md](https://raw.githubusercontent.com/mvrxapp/aecs/main/CONTRIBUTING.md): fixture-first changes and adding a language
+- [README](https://raw.githubusercontent.com/mvrxapp/aecs/main/README.md): overview with a before-and-after example
+
+## Optional
+
+- [Storage and indexing guide](https://raw.githubusercontent.com/mvrxapp/aecs/main/guides/storage.md): non-normative advice on storing NormalizedEmail
+- [TypeScript SDK and Cloudflare guide](https://raw.githubusercontent.com/mvrxapp/aecs/main/guides/typescript-sdk-and-cloudflare.md): non-normative guide; sections marked roadmap are not built
+- [AECS-ANN-1 outline](https://raw.githubusercontent.com/mvrxapp/aecs/main/specs/AECS-ANN-1-annotations.md): companion draft for model outputs about a message
+- [AECS-PROFILES-1 outline](https://raw.githubusercontent.com/mvrxapp/aecs/main/specs/AECS-PROFILES-1-consumer-profiles.md): companion draft registry of consumer profiles
+- [Changelog](https://raw.githubusercontent.com/mvrxapp/aecs/main/CHANGELOG.md): release history
+- [Docs site](https://mvrxapp.github.io/aecs/): browsable version of the specification and guides
