@@ -31,7 +31,7 @@ Apply the schema as a migration. Re-running `CREATE INDEX` on every request cost
 ## 2. Schema (`sqlite.sql`)
 
 ```sql
--- AECS storage schema for SQLite and Cloudflare D1 (AECS-1 Appendix C).
+-- AECS storage schema for SQLite and Cloudflare D1 (AECS storage and indexing guide).
 -- Run once as a migration (wrangler d1 migrations apply), not on every request.
 --
 -- Hot  : aecs_messages   one small row per message; holds forAI; every list/thread query reads only this
@@ -159,7 +159,7 @@ vector in `waitUntil`. The SQL comes from [`sqlite-queries.sql`](https://github.
 bundled as text.
 
 ```ts
-// Cloudflare Email Worker: parse inbound mail with AECS and store it per AECS-1 Appendix C.
+// Cloudflare Email Worker: parse inbound mail with AECS and store it per the AECS storage and indexing guide.
 //
 // Status: reference example. It has NOT been typechecked against @cloudflare/workers-types or
 // run in the Workers runtime. Test it with `wrangler dev` and real bindings before relying on it.

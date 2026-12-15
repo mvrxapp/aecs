@@ -4,6 +4,35 @@ All notable changes to `@mvrx/aecs` and the AECS specifications in this reposito
 Spec release history is also kept in each spec's Versioning section
 ([AECS-1 §8](./specs/AECS-1-ai-email-consumption.md#8-versioning)).
 
+## Unreleased: example implementation follows AECS-1 1.2.0 draft
+
+`@mvrx/aecs` is now described as an example implementation, not a reference one.
+
+### Changed (breaking for 0.x)
+- **Stored `content.forAI` never carries a wrapper or attachment text.** Use `email.forAI()`
+  (or `EmailThread.forAI()`) to render with a wrapper and, with `attachmentsInForAI`,
+  attachment text. `decideEmail()` and `emailToDecisionState()` take a `wrapper` option.
+- `processing.attachmentErrors` is now `processing.x_attachmentErrors`, because it is not
+  an AECS-1 field. `processing.specVersion` defaults to `"1.2"`.
+- An attachment with no filename has `filename: ""` instead of `"attachment"`.
+
+### Fixed
+- `rawFull` keeps the original octets: valid UTF-8 as text, otherwise base64 with
+  `rawFullEncoding: "base64"`. Synthetic message IDs hash those octets.
+- `Date` headers follow the AECS-1 §6.1 grammar (obsolete zones, two-digit years, leap
+  seconds, years before 100); `References` and `In-Reply-To` extraction follows §5.2.
+- The fallback thread hash lowercases the From address.
+- `forAI` truncation counts code points, keeps the beginning and end, and sets
+  `processing.forAITruncated`. Invisible Tag, bidirectional and zero-width characters are
+  removed from `clean` and `forAI`.
+- Thread ordering ties break by code point, not locale.
+
+### Added
+- `thread.threadIdSource`, `content.rawFullEncoding` and `processing.warnings`
+  (`message-id-synthesized`, `date-unparseable`, `duplicate-header`).
+- `conformance/run.mjs`, a runner for the conformance driver contract, and
+  `conformance/drivers/typescript.mjs`. `pnpm conformance` runs it; the test suite does too.
+
 ## Unreleased: AECS-1 1.2.0 draft
 
 Spec-only change. Package code changes are in a separate pull request.

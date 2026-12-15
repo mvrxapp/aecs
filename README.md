@@ -45,7 +45,8 @@ const email = await parse(rawRfc5322Message);
 console.log(email.messageId);       // normalized Message-ID
 console.log(email.threadId);        // deterministic thread identifier
 console.log(email.content.clean);   // quote-stripped, signature-stripped body
-console.log(email.content.forAI);   // wrapped, AI-ready representation
+console.log(email.content.forAI);   // bounded, AI-ready text derived from clean
+console.log(email.forAI());         // the same, wrapped if you set a wrapper
 ```
 
 `parse()` accepts a raw message as a `string`, `ArrayBuffer`, `Uint8Array`, or a

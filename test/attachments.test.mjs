@@ -118,7 +118,7 @@ function multipartEmailWithAttachment() {
   ].join("\r\n");
 }
 
-test("parse() with attachmentsInForAI appends attachment text to content.forAI after onAttachment handlers run", async () => {
+test("parse() with attachmentsInForAI appends attachment text when rendering forAI(), never to the stored content.forAI", async () => {
   const email = await parse(multipartEmailWithAttachment(), {
     attachmentsInForAI: true,
     attachmentsForAIOptions: { maxCharsPerAttachment: 200, maxTotalChars: 1_000 },
@@ -129,8 +129,9 @@ test("parse() with attachmentsInForAI appends attachment text to content.forAI a
 
   assert.equal(email.attachments.length, 1);
   assert.equal(email.attachments[0].extractedText, "Extracted from invoice.pdf");
+  assert.equal(email.content.forAI, "Hi Bob, please see the attached invoice.");
   assert.equal(
-    email.content.forAI,
+    email.forAI(),
     'Hi Bob, please see the attached invoice.\n\n<attachment name="invoice.pdf" type="application/pdf">\nExtracted from invoice.pdf\n</attachment>',
   );
 });
@@ -145,7 +146,7 @@ test("parse() without attachmentsInForAI leaves content.forAI untouched", async 
   assert.equal(email.content.forAI, "Hi Bob, please see the attached invoice.");
 });
 
-test("parse() with attachmentsInForAI sets content.forAI from attachment context when the body forAI is null", async () => {
+test("parse() with attachmentsInForAI renders attachment context when the body is empty", async () => {
   const raw = [
     "From: Alice Example <alice@example.com>",
     "To: Bob Example <bob@example.com>",
@@ -168,5 +169,6 @@ test("parse() with attachmentsInForAI sets content.forAI from attachment context
   });
 
   assert.equal(email.content.clean, null);
-  assert.equal(email.content.forAI, '<attachment name="invoice.pdf" type="application/pdf">\nExtracted invoice text\n</attachment>');
+  assert.equal(email.content.forAI, null);
+  assert.equal(email.forAI(), '<attachment name="invoice.pdf" type="application/pdf">\nExtracted invoice text\n</attachment>');
 });

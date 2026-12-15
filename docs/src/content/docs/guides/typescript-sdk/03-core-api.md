@@ -54,9 +54,11 @@ interface NormalizedEmail {
 
   processing: {
     processedAt:      string;             // ISO 8601 UTC
-    specVersion:      string;             // "1.1"
-    cleanFallback?:   boolean;            // true when clean fell back to text (AECS-1 §4.3.1 rule 6)
-    attachmentErrors: AttachmentError[];  // non-fatal errors during onAttachment
+    specVersion:      string;             // "1.2"
+    cleanFallback?:   boolean;            // true when clean fell back to text (AECS-1 §4.3.1)
+    forAITruncated?:  boolean;            // true when forAI was cut (AECS-1 §4.3.4)
+    warnings:         string[];           // registered warning codes (AECS-1 §4.7)
+    x_attachmentErrors: AttachmentError[]; // non-fatal errors during onAttachment (custom field, AECS-1 §9)
   };
 }
 

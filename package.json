@@ -1,7 +1,7 @@
 {
   "name": "@mvrx/aecs",
   "version": "0.3.0",
-  "description": "AECS reference implementation: deterministically normalize raw RFC 5322/MIME email into AI-ready NormalizedEmail objects. Framework-agnostic, zero infrastructure dependencies.",
+  "description": "Example AECS-1 implementation in TypeScript: deterministically normalize raw RFC 5322/MIME email into AI-ready NormalizedEmail objects. Framework-agnostic, zero infrastructure dependencies.",
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@9.0.0",
@@ -52,7 +52,8 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "test": "node --test test/*.test.mjs",
-    "sync-docs": "node scripts/sync-docs-pages.mjs"
+    "sync-docs": "node scripts/sync-docs-pages.mjs",
+    "conformance": "node conformance/run.mjs -- node conformance/drivers/typescript.mjs"
   },
   "dependencies": {
     "postal-mime": "^2.0.0"

@@ -3,6 +3,8 @@ title: "10. Pluggable Wrappers for Safe LLM Usage"
 ---
 
 
+Wrapping is a rendering step. `email.forAI()` and `EmailThread.forAI()` apply the wrapper; the stored `content.forAI` never carries one (AECS-1 §4.3.4), so stored objects stay conformant and every consumer can choose its own markers.
+
 ### 10.1 Built-in Wrappers
 
 ```typescript
@@ -10,15 +12,15 @@ import { wrappers } from "@mvrx/aecs/wrappers";
 
 // XML — strongly recommended for Claude and models that follow XML instructions
 const email = await parse(message, { wrapper: wrappers.xml("email") });
-// forAI → "<email>\nHi Bob...\n</email>"
+// email.forAI() → "<email>\nHi Bob...\n</email>"
 
 // Markdown blockquote
 const email = await parse(message, { wrapper: wrappers.markdown() });
-// forAI → "> Hi Bob..."
+// email.forAI() → "> Hi Bob..."
 
 // Named block
 const email = await parse(message, { wrapper: wrappers.block("UNTRUSTED EMAIL") });
-// forAI → "--- UNTRUSTED EMAIL ---\nHi Bob...\n--- END UNTRUSTED EMAIL ---"
+// email.forAI() → "--- UNTRUSTED EMAIL ---\nHi Bob...\n--- END UNTRUSTED EMAIL ---"
 ```
 
 ### 10.2 Custom Wrapper

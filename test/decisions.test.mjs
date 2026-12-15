@@ -161,10 +161,10 @@ test("decideEmail sends the wrapped forAI body and metadata as state", async () 
     "",
     "My payouts have been failing for 3 days.",
   ].join("\r\n");
-  const email = await parse(raw, { wrapper: wrappers.xml("email") });
+  const email = await parse(raw);
   const { fetch, calls } = mockFetch({ model: "jev-1.13.0", answers, usage: {} });
 
-  await decideEmail(email, jevProvider({ apiKey: "k", fetch }), questions);
+  await decideEmail(email, jevProvider({ apiKey: "k", fetch }), questions, { wrapper: wrappers.xml("email") });
 
   assert.deepEqual(calls[0].body.state, {
     from: "alice@example.com",

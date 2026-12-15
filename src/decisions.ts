@@ -1,10 +1,10 @@
-import type { NormalizedEmail } from "./types.js";
+import type { ForAIWrapper, NormalizedEmail } from "./types.js";
 
 /**
  * Typed decision models ("System One" models): instead of generating text they
  * read a `state` plus a map of typed questions and return one typed answer per
  * question, with probabilities. Wire format follows the System One API shared
- * by TypeSafe Jev and Cloudflare Clef (spec AECS-SDK-1 §6.3).
+ * by TypeSafe Jev and Cloudflare Clef (TypeScript SDK guide §6.3).
  */
 
 export type DecisionValue = string | number | boolean | null | DecisionValue[] | { [key: string]: DecisionValue };
@@ -304,11 +304,13 @@ export interface EmailDecisionOptions {
   includeMetadata?: boolean;
   /** Include attachment filenames and content types. Default true. */
   includeAttachments?: boolean;
+  /** Wrap the body, for example in untrusted-content markers. The stored forAI never carries one. */
+  wrapper?: ForAIWrapper | null;
 }
 
 /**
- * Build a System One `state` from a NormalizedEmail. The body is content.forAI,
- * so whatever wrapper parse() applied (untrusted-content markers) is preserved.
+ * Build a System One `state` from a NormalizedEmail. The body is content.forAI
+ * (falling back to clean, then text), wrapped only when options.wrapper is set.
  *
  * Accepts any AECS-1-conformant object, not only parse() output: every field except
  * messageId and threadId may be omitted or null (AECS-1 §10), for example after a round
@@ -329,7 +331,8 @@ export function emailToDecisionState(email: NormalizedEmail, options: EmailDecis
     state.subject = metadata.subject ?? null;
     state.date = metadata.date ?? null;
   }
-  state.body = content.forAI ?? content.clean ?? content.text ?? "";
+  const body = content.forAI ?? content.clean ?? content.text ?? "";
+  state.body = options.wrapper && body ? options.wrapper.wrap(body, email) : body;
   if ((options.includeAttachments ?? true) && attachments.length > 0) {
     state.attachments = attachments.map((a) => ({
       filename: typeof a.filename === "string" ? a.filename : null,

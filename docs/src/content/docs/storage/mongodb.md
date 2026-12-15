@@ -11,7 +11,7 @@ embed them, even though a document may be up to 16 MB.
 A `participants` array with a multikey index replaces the SQL `aecs_addresses` table.
 
 ```js
-// AECS storage layout for MongoDB 6+ (AECS-1 Appendix C). Run in mongosh, or adapt for a driver.
+// AECS storage layout for MongoDB 6+ (AECS storage and indexing guide). Run in mongosh, or adapt for a driver.
 // Documents are built from examples/storage/to-rows.mjs. Same split as the SQL schemas:
 // small "messages" documents for lists and threads, "bodies" read on demand, and raw.eml /
 // body.html / attachment bytes in object storage (S3, R2, GCS) or GridFS under blobPrefix.

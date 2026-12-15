@@ -53,7 +53,7 @@ test("raw keeps quoted history; clean removes trailing history", async () => {
   const email = await parse(message(["Thanks, looks good.", "", "On Mon, Alice wrote:", "> old text"]));
   assert.match(email.content.raw, /> old text/);
   assert.equal(email.content.clean, "Thanks, looks good.");
-  assert.equal(email.processing.specVersion, "1.1");
+  assert.equal(email.processing.specVersion, "1.2");
   assert.equal(email.processing.cleanFallback, undefined);
 });
 

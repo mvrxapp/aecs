@@ -4,13 +4,21 @@ import PostalMime, {
   type Email as PostalEmail,
 } from "postal-mime";
 import { buildAttachmentContext } from "./attachments.js";
-import { htmlToText, makeForAI, normalizeText, stripQuotedChains, stripSignature } from "./content.js";
 import {
+  deriveForAI,
+  htmlToText,
+  makeForAI,
+  normalizeText,
+  removeInvisibleCharacters,
+  stripQuotedChains,
+  stripSignature,
+} from "./content.js";
+import {
+  extractMessageIds,
   generatedMessageId,
   normalizeDate,
   normalizeMessageId,
-  parseReferences,
-  resolveThreadId,
+  resolveThreadIdWithSource,
   toIsoUtcSeconds,
 } from "./threading.js";
 import type {
@@ -22,6 +30,7 @@ import type {
   ParseOptions,
   ParsedEmail,
   RawHeaders,
+  ThreadIdSource,
 } from "./types.js";
 
 export type EmailSource =
@@ -35,24 +44,33 @@ const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
 
 export async function parse(source: EmailSource, options: ParseOptions = {}): Promise<ParsedEmail> {
   const raw = await sourceToBytes(source, options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES);
-  const rawFull = new TextDecoder().decode(raw);
+  const { rawFull, rawFullEncoding } = encodeRawFull(raw);
   const parsed = await PostalMime.parse(raw, { attachmentEncoding: "arraybuffer" });
-  const date = normalizeDate(parsed.date);
-  const references = parseReferences(parsed.references);
-  const inReplyTo = normalizeMessageId(parsed.inReplyTo);
-  const ownMessageId = normalizeMessageId(parsed.messageId);
-  const messageId = ownMessageId ?? (await generatedMessageId(rawFull));
+  const warnings: string[] = [];
+  const header = firstHeaders(parsed, warnings);
+  const date = normalizeDate(header("date"));
+  if (header("date") && date.date === null) warnings.push("date-unparseable");
+  const references = extractMessageIds(header("references"));
+  // §5.2: the stored value is the first extracted ID; threading tests the whole value.
+  const inReplyTo = extractMessageIds(header("in-reply-to"))[0] ?? null;
+  const ownMessageId = validOrNull(header("message-id"));
+  const messageId = ownMessageId ?? (await generatedMessageId(raw));
+  if (!ownMessageId) warnings.push("message-id-synthesized");
   const rawHeaders: RawHeaders = {
     messageId: ownMessageId,
-    inReplyTo,
+    inReplyTo: normalizeMessageId(header("in-reply-to")),
     references,
     from: firstAddress(parsed.from)?.email ?? null,
     subject: parsed.subject ?? null,
     date: date.date,
   };
-  const threadId = options.threadIdResolver
-    ? await options.threadIdResolver(rawHeaders)
-    : await resolveThreadId(rawHeaders);
+  let threadId: string;
+  let threadIdSource: ThreadIdSource | undefined;
+  if (options.threadIdResolver) {
+    threadId = await options.threadIdResolver(rawHeaders);
+  } else {
+    ({ threadId, threadIdSource } = await resolveThreadIdWithSource(rawHeaders));
+  }
 
   const text = parsed.text ? normalizeText(parsed.text) : parsed.html ? htmlToText(parsed.html) : null;
   // AECS-1 §4.3: raw is the decoded body with quoted history still present.
@@ -61,6 +79,8 @@ export async function parse(source: EmailSource, options: ParseOptions = {}): Pr
   // AECS-1 §4.3.1: never turn a non-empty body into an empty clean view.
   const cleanFallback = text !== null && text.trim() !== "" && !cleaned;
   const clean = cleanFallback ? text : cleaned || null;
+  const forAIMaxChars = options.forAIMaxChars ?? 8_000;
+  const derived = deriveForAI(clean, forAIMaxChars);
 
   const attachments = parsed.attachments.map((attachment, index) =>
     toAttachment(attachment, `${messageId}:${index}`),
@@ -81,27 +101,29 @@ export async function parse(source: EmailSource, options: ParseOptions = {}): Pr
     },
     content: {
       rawFull,
+      rawFullEncoding,
       raw: rawBody,
       html: parsed.html ?? null,
       text,
       clean,
-      forAI: null,
+      forAI: derived.forAI,
     },
     thread: {
       position: null,
       inReplyTo,
       references,
+      ...(threadIdSource ? { threadIdSource } : {}),
     },
     attachments,
     processing: {
       processedAt: toIsoUtcSeconds(new Date()),
-      specVersion: options.specVersion ?? "1.1",
+      specVersion: options.specVersion ?? "1.2",
       ...(cleanFallback ? { cleanFallback } : {}),
-      attachmentErrors,
+      ...(derived.truncated ? { forAITruncated: true } : {}),
+      warnings,
+      x_attachmentErrors: attachmentErrors,
     },
   };
-
-  email.content.forAI = makeForAI(email.content.clean, email, options);
 
   if (options.onAttachment) {
     for (const attachment of attachments) {
@@ -116,18 +138,18 @@ export async function parse(source: EmailSource, options: ParseOptions = {}): Pr
     }
   }
 
-  if (options.attachmentsInForAI) {
-    const attachmentContext = buildAttachmentContext(email.attachments, options.attachmentsForAIOptions);
-    if (attachmentContext) {
-      email.content.forAI =
-        email.content.forAI !== null ? `${email.content.forAI}\n\n${attachmentContext}` : attachmentContext;
-    }
-  }
-
+  // Rendering for a model (wrapper, attachment text) happens here, never in the stored object.
   Object.defineProperty(email, "forAI", {
     enumerable: false,
-    value: (forAIOptions: ForAIOptions = {}) =>
-      makeForAI(email.content.clean, email, { ...options, ...forAIOptions }) ?? "",
+    value: (forAIOptions: ForAIOptions = {}) => {
+      const merged = { ...options, ...forAIOptions };
+      let out = makeForAI(email.content.clean, email, merged) ?? "";
+      if (options.attachmentsInForAI) {
+        const attachmentContext = buildAttachmentContext(email.attachments, options.attachmentsForAIOptions);
+        if (attachmentContext) out = out ? `${out}\n\n${attachmentContext}` : attachmentContext;
+      }
+      return out;
+    },
   });
 
   return email as ParsedEmail;
@@ -138,7 +160,46 @@ async function cleanText(
   cleaner?: (text: string) => string | Promise<string>,
 ): Promise<string> {
   const cleaned = cleaner ? await cleaner(rawBody) : stripSignature(stripQuotedChains(rawBody));
-  return normalizeText(cleaned);
+  return removeInvisibleCharacters(normalizeText(cleaned));
+}
+
+/** UTF-8 octets as text, anything else as base64 (AECS-1 §4.3 rawFull fidelity). */
+function encodeRawFull(raw: Uint8Array): { rawFull: string; rawFullEncoding: "utf8" | "base64" } {
+  try {
+    return { rawFull: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw), rawFullEncoding: "utf8" };
+  } catch {
+    let binary = "";
+    for (let i = 0; i < raw.length; i += 0x8000) {
+      binary += String.fromCharCode(...raw.subarray(i, i + 0x8000));
+    }
+    return { rawFull: btoa(binary), rawFullEncoding: "base64" };
+  }
+}
+
+const SINGLE_HEADERS = new Set([
+  "from", "sender", "reply-to", "to", "cc", "bcc", "subject", "date", "message-id", "in-reply-to", "references",
+]);
+
+/** First occurrence of each header; duplicates of single-instance headers are warned (AECS-1 §4.2). */
+function firstHeaders(parsed: PostalEmail, warnings: string[]): (name: string) => string | null {
+  const seen = new Map<string, string>();
+  let duplicate = false;
+  for (const { key, value } of parsed.headers) {
+    const name = key.toLowerCase();
+    if (seen.has(name)) {
+      if (SINGLE_HEADERS.has(name)) duplicate = true;
+      continue;
+    }
+    seen.set(name, value);
+  }
+  if (duplicate) warnings.push("duplicate-header");
+  return (name) => seen.get(name) ?? null;
+}
+
+function validOrNull(raw: string | null): string | null {
+  const ids = extractMessageIds(raw);
+  const id = ids.length === 1 ? normalizeMessageId(ids[0]) : null;
+  return id && /^[^@\s<>]+@[^@\s<>]+$/.test(id) ? id : null;
 }
 
 function firstAddress(input: PostalAddress | undefined): Address | null {
@@ -165,7 +226,7 @@ function toAttachment(input: PostalAttachment, id: string): Attachment {
   const bytes = attachmentBytes(input.content);
   return {
     id,
-    filename: input.filename ?? "attachment",
+    filename: input.filename ?? "",
     contentType: input.mimeType,
     size: bytes.byteLength,
     cid: normalizeMessageId(input.contentId) ?? null,

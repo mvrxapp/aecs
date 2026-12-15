@@ -57,13 +57,10 @@ export class EmailThread {
         : [...this.messages].reverse().slice(0, maxMessages);
 
     const blocks = selected.map((message) => {
-      const body = truncate(
-        makeForAI(message.content.clean ?? message.content.forAI, message, {
-          forAIMaxChars: maxChars,
-          wrapper: null,
-        }) ?? "",
-        maxChars,
-      );
+      const body = makeForAI(message.content.clean ?? message.content.forAI, message, {
+        forAIMaxChars: maxChars,
+        wrapper: null,
+      }) ?? "";
       if (!includeMetadata) return body;
       const from = message.metadata.from.name
         ? `${message.metadata.from.name} <${message.metadata.from.email}>`
@@ -83,10 +80,16 @@ function compareEmailByTimestamp(a: NormalizedEmail, b: NormalizedEmail): number
   const at = a.metadata.timestamp ?? Number.POSITIVE_INFINITY;
   const bt = b.metadata.timestamp ?? Number.POSITIVE_INFINITY;
   if (at !== bt) return at - bt;
-  return a.messageId.localeCompare(b.messageId);
+  // AECS-1 §6.3: ties break by messageId in code point order, never locale order.
+  return compareCodePoints(a.messageId, b.messageId);
 }
 
-function truncate(value: string, maxChars: number): string {
-  if (value.length <= maxChars) return value;
-  return `${value.slice(0, Math.max(0, maxChars - 12)).trimEnd()}\n[truncated]`;
+function compareCodePoints(a: string, b: string): number {
+  const left = Array.from(a);
+  const right = Array.from(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i += 1) {
+    const diff = left[i]!.codePointAt(0)! - right[i]!.codePointAt(0)!;
+    if (diff !== 0) return diff;
+  }
+  return left.length - right.length;
 }

@@ -177,7 +177,7 @@ A text model has no calibrated probability distribution. The adapter gives the c
 
 #### 6.3.3 Deciding About an Email
 
-`decideEmail()` builds `state` from a `NormalizedEmail`: `from`, `to`, `subject`, `date`, `body` and attachment names and types. `body` is `content.forAI`, so the untrusted-content wrapper applied at parse time ([§10](/aecs/guides/typescript-sdk/10-pluggable-wrappers-for-safe-llm-usage/)) stays in place ([§11.1](/aecs/guides/typescript-sdk/11-security-best-practices/#111-email-content-is-untrusted)).
+`decideEmail()` builds `state` from a `NormalizedEmail`: `from`, `to`, `subject`, `date`, `body` and attachment names and types. `body` is `content.forAI`, which never carries a wrapper (AECS-1 §4.3.4); pass `wrapper` in the options to add untrusted-content markers ([§10](/aecs/guides/typescript-sdk/10-pluggable-wrappers-for-safe-llm-usage/)) ([§11.1](/aecs/guides/typescript-sdk/11-security-best-practices/#111-email-content-is-untrusted)).
 
 ```typescript
 import { parse, wrappers } from "@mvrx/aecs";

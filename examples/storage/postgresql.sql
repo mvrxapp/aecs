@@ -1,4 +1,4 @@
--- AECS storage schema for PostgreSQL 13+ (AECS-1 Appendix C).
+-- AECS storage schema for PostgreSQL 13+ (AECS storage and indexing guide).
 -- Same tables and keys as sqlite.sql; rows come from examples/storage/to-rows.mjs.
 -- Keep raw.eml, body.html and attachment bytes in object storage (S3, R2, GCS) under blob_prefix.
 

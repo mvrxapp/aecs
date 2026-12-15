@@ -1,4 +1,4 @@
-// Cloudflare Email Worker: parse inbound mail with AECS and store it per AECS-1 Appendix C.
+// Cloudflare Email Worker: parse inbound mail with AECS and store it per the AECS storage and indexing guide.
 //
 // Status: reference example. It has NOT been typechecked against @cloudflare/workers-types or
 // run in the Workers runtime. Test it with `wrangler dev` and real bindings before relying on it.

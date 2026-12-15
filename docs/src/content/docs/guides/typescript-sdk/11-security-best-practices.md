@@ -23,7 +23,7 @@ const response = await ai.run(model, [
   },
   {
     role: "user",
-    content: email.content.forAI,   // already wrapped if wrapper was set
+    content: email.forAI(),         // wrapped if a wrapper was set; content.forAI itself never is
   },
 ]);
 ```

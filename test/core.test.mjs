@@ -52,7 +52,11 @@ test("parse returns AI-ready content while preserving rawFull", async () => {
   assert.equal(email.metadata.timestamp, 1782743520);
   assert.equal(email.content.rawFull, raw);
   assert.equal(email.content.clean, "Thanks Bob, looks good.");
-  assert.equal(email.content.forAI, "<email>\nThanks Bob, looks good.\n</email>");
+  // AECS-1 1.2 §4.3.4: the stored forAI carries no wrapper; wrapping is a rendering step.
+  assert.equal(email.content.forAI, "Thanks Bob, looks good.");
+  assert.equal(email.content.rawFullEncoding, "utf8");
+  assert.equal(email.thread.threadIdSource, "references");
+  assert.equal(email.forAI(), "<email>\nThanks Bob, looks good.\n</email>");
   assert.equal(email.forAI({ wrapper: null }), "Thanks Bob, looks good.");
   assert.equal(JSON.stringify(email).includes("forAI("), false);
 });

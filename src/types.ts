@@ -16,7 +16,10 @@ export interface NormalizedEmail {
     timestamp: number | null;
   };
   content: {
+    /** Original message octets: UTF-8 text, or base64 when rawFullEncoding is "base64" (AECS-1 §4.3). */
     rawFull: string | null;
+    rawFullEncoding?: "utf8" | "base64" | null;
+    /** Deprecated in AECS-1 1.2. */
     raw: string | null;
     html: string | null;
     text: string | null;
@@ -27,6 +30,7 @@ export interface NormalizedEmail {
     position: number | null;
     inReplyTo: string | null;
     references: string[];
+    threadIdSource?: ThreadIdSource;
   };
   attachments: Attachment[];
   processing: {
@@ -34,9 +38,17 @@ export interface NormalizedEmail {
     specVersion: string;
     /** True when cleanup would have emptied a non-empty body, so clean fell back to text (AECS-1 §4.3.1). */
     cleanFallback?: boolean;
-    attachmentErrors?: AttachmentError[];
+    /** True when forAI was cut; a sender can type "[truncated]", so rely on this flag (AECS-1 §4.3.4). */
+    forAITruncated?: boolean;
+    producer?: { name: string; version: string };
+    /** Registered warning codes (AECS-1 §4.7). */
+    warnings?: string[];
+    /** Attachment handler failures. Not an AECS-1 field, so it carries the x_ prefix (AECS-1 §9). */
+    x_attachmentErrors?: AttachmentError[];
   };
 }
+
+export type ThreadIdSource = "references" | "in-reply-to" | "message-id" | "fallback";
 
 export interface ParsedEmail extends NormalizedEmail {
   forAI(options?: ForAIOptions): string;
@@ -64,7 +76,10 @@ export interface ParseOptions extends ForAIOptions {
   onAttachment?: AttachmentHandler;
   threadIdResolver?: (headers: RawHeaders) => string | Promise<string>;
   specVersion?: string;
-  /** Append aggregated attachment text (via extractedText) to content.forAI. Default: false. */
+  /**
+   * Append aggregated attachment text (via extractedText) when rendering with email.forAI().
+   * The stored content.forAI never includes it (AECS-1 §4.3.4). Default: false.
+   */
   attachmentsInForAI?: boolean;
   /** Options forwarded to buildAttachmentContext when attachmentsInForAI is true. */
   attachmentsForAIOptions?: AttachmentsForAIOptions;
@@ -98,7 +113,9 @@ export interface AttachmentsForAIOptions {
 }
 
 export interface ForAIOptions {
+  /** Limit in Unicode code points. Default: 8_000. */
   forAIMaxChars?: number;
+  /** Applied only when rendering with email.forAI() or EmailThread.forAI(); never stored. */
   wrapper?: ForAIWrapper | null;
 }
 

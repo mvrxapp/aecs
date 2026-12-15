@@ -12,7 +12,7 @@ Keep `raw.eml`, `body.html` and attachment bytes as files or in object storage u
 ## Schema (`sqlite.sql`)
 
 ```sql
--- AECS storage schema for SQLite and Cloudflare D1 (AECS-1 Appendix C).
+-- AECS storage schema for SQLite and Cloudflare D1 (AECS storage and indexing guide).
 -- Run once as a migration (wrangler d1 migrations apply), not on every request.
 --
 -- Hot  : aecs_messages   one small row per message; holds forAI; every list/thread query reads only this

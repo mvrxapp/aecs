@@ -143,8 +143,8 @@ sqliteTest("storage example: schema applies and messages round-trip through toRo
   const hits = db.prepare(q.search).all("mbx-1", "travel", 10);
   assert.deepEqual(hits.map((r) => r.message_id).sort(), ["reply1@example.com", "reply2@example.com"]);
 
-  assert.equal(db.prepare(q.stale_spec_version).all("mbx-1", "1.1", 10).length, 0);
-  assert.equal(db.prepare(q.stale_spec_version).all("mbx-1", "1.2", 10).length, 3);
+  assert.equal(db.prepare(q.stale_spec_version).all("mbx-1", "1.2", 10).length, 0);
+  assert.equal(db.prepare(q.stale_spec_version).all("mbx-1", "1.3", 10).length, 3);
 });
 
 sqliteTest("storage example: read queries use indexes, never a full scan of aecs_messages", async () => {
@@ -229,5 +229,5 @@ sqliteTest("a minimal conformant object satisfies the SQLite schema's NOT NULL c
   );
   db.prepare(q.upsert_thread).run(m.mailbox_id, m.thread_key, m.thread_id, m.subject, m.ts, m.message_key);
   assert.equal(db.prepare(q.threads_recent).all("mbx-1", 10)[0].message_count, 1);
-  assert.equal(db.prepare(q.stale_spec_version).all("mbx-1", "1.1", 10).length, 1, "'unknown' version is flagged for re-parse");
+  assert.equal(db.prepare(q.stale_spec_version).all("mbx-1", "1.2", 10).length, 1, "'unknown' version is flagged for re-parse");
 });

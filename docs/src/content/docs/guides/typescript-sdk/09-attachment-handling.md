@@ -41,7 +41,7 @@ const email = await parse(message, {
     await env.BLOBS.put(`att/${messageId}/${att.filename}`, bytes);
   },
 });
-// Errors in onAttachment do not fail the parse — collected in email.processing.attachmentErrors
+// Errors in onAttachment do not fail the parse; they are collected in email.processing.x_attachmentErrors
 ```
 
 ### 9.3 Built-in CF Processor — Store to R2
@@ -204,9 +204,9 @@ const response = await ai.run(model, [
 
 ---
 
-### 9.7 Auto-Include Attachment Text in `content.forAI`
+### 9.7 Auto-Include Attachment Text in `email.forAI()`
 
-Set `attachmentsInForAI: true` on `ParseOptions` to automatically append extracted attachment text to `content.forAI` after the body:
+Set `attachmentsInForAI: true` on `ParseOptions` to append extracted attachment text after the body when you render with `email.forAI()`. The stored `content.forAI` never includes it, because AECS-1 §4.3.4 keeps that field to text derived from `clean`:
 
 ```typescript
 const email = await parse(message, {
@@ -221,11 +221,11 @@ const email = await parse(message, {
   ),
 });
 
-// email.content.forAI now includes:
+// email.forAI() now returns:
 // "Hi Bob, please see the attached invoice.\n\n<attachment name=\"invoice.pdf\">..."
 ```
 
-This is the simplest integration path — `email.content.forAI` becomes the single string to pass to any LLM tool or compose function.
+This is the simplest integration path: `email.forAI()` is the single string to pass to any LLM tool or compose function.
 
 ---
 

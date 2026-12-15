@@ -201,9 +201,11 @@ interface NormalizedEmail {
 
   processing: {
     processedAt:      string;             // ISO 8601 UTC
-    specVersion:      string;             // "1.1"
-    cleanFallback?:   boolean;            // true when clean fell back to text (AECS-1 §4.3.1 rule 6)
-    attachmentErrors: AttachmentError[];  // non-fatal errors during onAttachment
+    specVersion:      string;             // "1.2"
+    cleanFallback?:   boolean;            // true when clean fell back to text (AECS-1 §4.3.1)
+    forAITruncated?:  boolean;            // true when forAI was cut (AECS-1 §4.3.4)
+    warnings:         string[];           // registered warning codes (AECS-1 §4.7)
+    x_attachmentErrors: AttachmentError[]; // non-fatal errors during onAttachment (custom field, AECS-1 §9)
   };
 }
 
@@ -736,7 +738,7 @@ A text model has no calibrated probability distribution. The adapter gives the c
 
 #### 6.3.3 Deciding About an Email
 
-`decideEmail()` builds `state` from a `NormalizedEmail`: `from`, `to`, `subject`, `date`, `body` and attachment names and types. `body` is `content.forAI`, so the untrusted-content wrapper applied at parse time ([§10](/aecs/guides/typescript-sdk/10-pluggable-wrappers-for-safe-llm-usage/)) stays in place ([§11.1](/aecs/guides/typescript-sdk/11-security-best-practices/#111-email-content-is-untrusted)).
+`decideEmail()` builds `state` from a `NormalizedEmail`: `from`, `to`, `subject`, `date`, `body` and attachment names and types. `body` is `content.forAI`, which never carries a wrapper (AECS-1 §4.3.4); pass `wrapper` in the options to add untrusted-content markers ([§10](/aecs/guides/typescript-sdk/10-pluggable-wrappers-for-safe-llm-usage/)) ([§11.1](/aecs/guides/typescript-sdk/11-security-best-practices/#111-email-content-is-untrusted)).
 
 ```typescript
 import { parse, wrappers } from "@mvrx/aecs";
@@ -1021,7 +1023,7 @@ const email = await parse(message, {
     await env.BLOBS.put(`att/${messageId}/${att.filename}`, bytes);
   },
 });
-// Errors in onAttachment do not fail the parse — collected in email.processing.attachmentErrors
+// Errors in onAttachment do not fail the parse; they are collected in email.processing.x_attachmentErrors
 ```
 
 ### 9.3 Built-in CF Processor — Store to R2
@@ -1184,9 +1186,9 @@ const response = await ai.run(model, [
 
 ---
 
-### 9.7 Auto-Include Attachment Text in `content.forAI`
+### 9.7 Auto-Include Attachment Text in `email.forAI()`
 
-Set `attachmentsInForAI: true` on `ParseOptions` to automatically append extracted attachment text to `content.forAI` after the body:
+Set `attachmentsInForAI: true` on `ParseOptions` to append extracted attachment text after the body when you render with `email.forAI()`. The stored `content.forAI` never includes it, because AECS-1 §4.3.4 keeps that field to text derived from `clean`:
 
 ```typescript
 const email = await parse(message, {
@@ -1201,11 +1203,11 @@ const email = await parse(message, {
   ),
 });
 
-// email.content.forAI now includes:
+// email.forAI() now returns:
 // "Hi Bob, please see the attached invoice.\n\n<attachment name=\"invoice.pdf\">..."
 ```
 
-This is the simplest integration path — `email.content.forAI` becomes the single string to pass to any LLM tool or compose function.
+This is the simplest integration path: `email.forAI()` is the single string to pass to any LLM tool or compose function.
 
 ---
 
@@ -1282,6 +1284,8 @@ export default {
 
 ## 10. Pluggable Wrappers for Safe LLM Usage
 
+Wrapping is a rendering step. `email.forAI()` and `EmailThread.forAI()` apply the wrapper; the stored `content.forAI` never carries one (AECS-1 §4.3.4), so stored objects stay conformant and every consumer can choose its own markers.
+
 ### 10.1 Built-in Wrappers
 
 ```typescript
@@ -1289,15 +1293,15 @@ import { wrappers } from "@mvrx/aecs/wrappers";
 
 // XML — strongly recommended for Claude and models that follow XML instructions
 const email = await parse(message, { wrapper: wrappers.xml("email") });
-// forAI → "<email>\nHi Bob...\n</email>"
+// email.forAI() → "<email>\nHi Bob...\n</email>"
 
 // Markdown blockquote
 const email = await parse(message, { wrapper: wrappers.markdown() });
-// forAI → "> Hi Bob..."
+// email.forAI() → "> Hi Bob..."
 
 // Named block
 const email = await parse(message, { wrapper: wrappers.block("UNTRUSTED EMAIL") });
-// forAI → "--- UNTRUSTED EMAIL ---\nHi Bob...\n--- END UNTRUSTED EMAIL ---"
+// email.forAI() → "--- UNTRUSTED EMAIL ---\nHi Bob...\n--- END UNTRUSTED EMAIL ---"
 ```
 
 ### 10.2 Custom Wrapper
@@ -1353,7 +1357,7 @@ const response = await ai.run(model, [
   },
   {
     role: "user",
-    content: email.content.forAI,   // already wrapped if wrapper was set
+    content: email.forAI(),         // wrapped if a wrapper was set; content.forAI itself never is
   },
 ]);
 ```

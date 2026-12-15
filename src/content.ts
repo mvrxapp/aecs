@@ -147,24 +147,66 @@ export function stripSignature(text: string): string {
   return normalized;
 }
 
+const TRUNCATION_MARKER = "[truncated]";
+
+/**
+ * Remove invisible characters that can hide instructions (AECS-1 §4.3.4): Unicode Tag
+ * characters outside emoji tag sequences, bidirectional controls, U+200B, U+2060 and U+FEFF.
+ * U+200C and U+200D are kept because scripts and emoji need them.
+ */
+export function removeInvisibleCharacters(value: string): string {
+  return value
+    .replace(/(\p{Extended_Pictographic}[\u{E0020}-\u{E007E}]+\u{E007F})|[\u{E0000}-\u{E007F}]/gu, (match, emojiTag) =>
+      emojiTag ? match : "",
+    )
+    .replace(/[\u202A-\u202E\u2066-\u2069\u200B\u2060\uFEFF]/g, "");
+}
+
+/**
+ * The stored forAI value: derived only from clean, with no wrapper or added material
+ * (AECS-1 §4.3.4). Limits count Unicode code points.
+ */
+export function deriveForAI(
+  clean: string | null,
+  maxChars = 8_000,
+): { forAI: string | null; truncated: boolean } {
+  if (clean === null) return { forAI: null, truncated: false };
+  const out = removeInvisibleCharacters(clean)
+    .replace(/\[?\b(cid|data):[^\s)\]]+\]?/gi, "")
+    .replace(/^[-_]{2,}\s*Forwarded message\s*[-_]{2,}$/gim, "[Forwarded message]")
+    .replace(/[ \t\f\v]+/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return truncateCodePoints(out, maxChars);
+}
+
+/**
+ * Cut text to maxChars code points, keeping its beginning and end and placing a
+ * "[truncated]" line at the cut (AECS-1 §4.3.4).
+ */
+export function truncateCodePoints(value: string, maxChars: number): { forAI: string; truncated: boolean } {
+  const points = Array.from(value);
+  if (points.length <= maxChars) return { forAI: value, truncated: false };
+  const marker = `\n${TRUNCATION_MARKER}\n`;
+  const budget = Math.max(0, maxChars - marker.length);
+  const headLength = Math.ceil(budget * 0.75);
+  const tailLength = budget - headLength;
+  const head = points.slice(0, headLength).join("").trimEnd();
+  const tail = tailLength > 0 ? points.slice(points.length - tailLength).join("").trimStart() : "";
+  const forAI = tail ? `${head}${marker}${tail}` : `${head}\n${TRUNCATION_MARKER}`;
+  return { forAI, truncated: true };
+}
+
+/** Render forAI for a model: the stored value plus an optional wrapper. Never stored. */
 export function makeForAI(
   clean: string | null,
   email: NormalizedEmail,
   options: ForAIOptions = {},
 ): string | null {
-  if (clean === null) return null;
-  const maxChars = options.forAIMaxChars ?? 8_000;
-  let out = clean
-    .replace(/\b(cid|data):[^\s)]+/gi, "[inline image removed]")
-    .replace(/^[-_]{2,}\s*Forwarded message\s*[-_]{2,}$/gim, "[forwarded message]")
-    .replace(/[ \t\f\v]+/g, " ")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-
-  if (out.length > maxChars) out = `${out.slice(0, Math.max(0, maxChars - 12)).trimEnd()}\n[truncated]`;
-  if (options.wrapper) out = options.wrapper.wrap(out, email);
-  return out;
+  const { forAI } = deriveForAI(clean, options.forAIMaxChars);
+  if (forAI === null) return null;
+  return options.wrapper ? options.wrapper.wrap(forAI, email) : forAI;
 }
 
 function classifyLines(lines: string[]): LineKind[] {
