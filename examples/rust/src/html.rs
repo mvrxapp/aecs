@@ -1433,9 +1433,8 @@ impl Tree {
             loop {
                 self.tick();
                 let current = self.tag(self.current());
-                if matches!(current, "rb" | "rp" | "rt")
-                    || (matches!(tag, "rb" | "rtc") && current == "rtc")
-                {
+                // Generate implied end tags (for rp and rt, all but rtc).
+                if is_implied_end(current) && !(matches!(tag, "rp" | "rt") && current == "rtc") {
                     self.pop();
                 } else {
                     break;
