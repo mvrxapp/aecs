@@ -1903,7 +1903,9 @@ def parse_html(markup: str):
             if node is None:
                 continue
             if name == "plaintext":
-                tree.text(s[i:].replace("\0", "\ufffd"), node)
+                # The tree builder stays in "in body", so this text reconstructs the active
+                # formatting elements like any other text (a hidden one stays hidden).
+                tree.text(s[i:].replace("\0", "\ufffd"))
                 break
             if name in RAWTEXT_ELEMENTS or name in RCDATA_ELEMENTS or name == "script":
                 if name == "script":

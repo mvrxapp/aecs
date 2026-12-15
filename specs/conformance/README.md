@@ -130,6 +130,9 @@ limit: the object is returned with identifiers from the header section.
 | [`html-hidden-table-cell.json`](./messages/html-hidden-table-cell.json) | An end tag does not close across a table cell |
 | [`html-hidden-scope-boundaries.json`](./messages/html-hidden-scope-boundaries.json) | Nor across `table`, `caption`, `object` or `marquee` |
 | [`html-hidden-body-end-tags.json`](./messages/html-hidden-body-end-tags.json) | `</body>` and `</html>` close nothing |
+| [`html-hidden-row-section-end-tag.json`](./messages/html-hidden-row-section-end-tag.json) | A table section end tag not in scope is ignored in a hidden row |
+| [`html-hidden-search-special.json`](./messages/html-hidden-search-special.json) | `search` is a special element |
+| [`html-hidden-plaintext-formatting.json`](./messages/html-hidden-plaintext-formatting.json) | Text in `plaintext` reopens a hidden formatting element |
 | [`html-cut-pending-table-text.json`](./messages/html-cut-pending-table-text.json) | Table text pending at a cut tag is kept |
 | [`content-html-selected-leaf-first.json`](./messages/content-html-selected-leaf-first.json) | A selected HTML leaf wins `content.html` over an earlier unselected alternative |
 | [`content-html-unselected-alternative.json`](./messages/content-html-unselected-alternative.json) | `content.html` from the unselected HTML alternative |
