@@ -74,13 +74,15 @@ def address_entries(value: str) -> List[Entry]:
     return entries
 
 
-def entry_address(entry: Entry) -> Tuple[str, Optional[str]]:
-    """``(addr-spec, display name or None)`` of one entry.
+def entry_address(entry: Entry) -> Tuple[str, Optional[str], bool]:
+    """``(addr-spec, display name or None, charset fallback)`` of one entry.
 
     The addr-spec is the text inside the entry's first ``<...>``, trimmed of White_Space.
     Without a closed ``<...>`` it is the entry with comments removed, trimmed; an unclosed
     ``<`` is then ordinary text. The display name is the text before the brackets with
     comments and quote marks removed, trimmed, encoded words decoded, and trimmed again.
+    Decoding the display name can need a charset fallback (§4.2), which is returned so that
+    the caller adds ``charset-fallback``.
     """
     for index, (ch, context) in enumerate(entry):
         if ch == "<" and context == "angle":
@@ -92,9 +94,9 @@ def entry_address(entry: Entry) -> Tuple[str, Optional[str]]:
             if index + 1 + len(inner) >= len(entry):
                 break  # unclosed: no closing ">" follows
             phrase = "".join(c for c, k in entry[:index] if k != "comment")
-            name = decode_words(phrase.replace('"', "").strip(WHITE_SPACE))[0].strip(WHITE_SPACE)
-            return "".join(inner).strip(WHITE_SPACE), name or None
-    return "".join(c for c, k in entry if k != "comment").strip(WHITE_SPACE), None
+            name, fallback = decode_words(phrase.replace('"', "").strip(WHITE_SPACE))
+            return "".join(inner).strip(WHITE_SPACE), name.strip(WHITE_SPACE) or None, fallback
+    return "".join(c for c, k in entry if k != "comment").strip(WHITE_SPACE), None, False
 
 
 def is_mailbox(addr_spec: str) -> bool:
@@ -109,22 +111,32 @@ def is_mailbox(addr_spec: str) -> bool:
     return False
 
 
-def mailbox(entry: Entry) -> Optional[Address]:
-    """The entry as an Address, or ``None`` when it is not a mailbox."""
-    addr_spec, name = entry_address(entry)
+def mailbox(entry: Entry) -> Tuple[Optional[Address], bool]:
+    """``(the entry as an Address or None when it is not a mailbox, charset fallback)``. The
+    fallback counts only for a mailbox, whose display name reaches the object."""
+    addr_spec, name, fallback = entry_address(entry)
     if not is_mailbox(addr_spec):
-        return None
-    return {"name": name, "email": addr_spec}
+        return None, False
+    return {"name": name, "email": addr_spec}, fallback
+
+
+def addresses(value: Optional[str], limit: Optional[int] = None) -> Tuple[List[Address], bool]:
+    """Every mailbox in an address field (the first ``limit`` with a limit), in order, groups
+    flattened, and whether decoding one of their display names needed a charset fallback
+    (§4.2). Other entries are skipped."""
+    if value is None:
+        return [], False
+    found, fallback = [], False
+    for entry in address_entries(unfold(value)):
+        address, used = mailbox(entry)
+        if address is not None:
+            found.append(address)
+            fallback = fallback or used
+            if limit is not None and len(found) >= limit:
+                break
+    return found, fallback
 
 
 def address_list(value: Optional[str]) -> List[Address]:
-    """Every mailbox in an address field, in order, groups flattened. Other entries are
-    skipped (§4.2)."""
-    if value is None:
-        return []
-    found = []
-    for entry in address_entries(unfold(value)):
-        address = mailbox(entry)
-        if address is not None:
-            found.append(address)
-    return found
+    """Every mailbox in an address field, in order, groups flattened (§4.2)."""
+    return addresses(value)[0]

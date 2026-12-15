@@ -19,12 +19,12 @@ from email.utils import collapse_rfc2231_value
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import __version__, charsets, mimescan
-from .addresses import address_list
+from .addresses import addresses
 from .content import DEFAULT_FOR_AI_LIMIT, clean_text, derive_for_ai, is_forward
 from .dates import format_instant, now_instant, parse_date
 from .headers import (WHITE_SPACE, HeaderLimitError, decode_words, first_fields, fix_surrogates,
                       header_fields, scan_header_section, unfold)
-from .htmltext import html_to_text
+from .htmltext import render_html
 from .threads import extract_ids, synthetic_message_id, thread_id, valid_message_id
 
 SPEC_VERSION = "1.2"
@@ -116,7 +116,7 @@ def _minimal(octets: bytes, warnings: _Warnings, processed_at: Optional[str]) ->
     subject = from_address = None
     try:
         subject = _subject(first.get("subject"), warnings)
-        found = address_list(first.get("from"))
+        found = _addresses(first.get("from"), warnings, 1)
         from_address = found[0] if found else None
     except Exception:  # noqa: BLE001
         pass
@@ -148,6 +148,15 @@ def _subject(value: Optional[str], warnings: _Warnings) -> Optional[str]:
     if fallback:
         warnings.add("charset-fallback")
     return text
+
+
+def _addresses(value: Optional[str], warnings: _Warnings, limit: Optional[int] = None) -> List[JSON]:
+    """The mailboxes of an address field; a display name that needed a charset fallback adds
+    ``charset-fallback`` (§4.2). From reaches the object only as its first mailbox."""
+    found, fallback = addresses(value, limit)
+    if fallback:
+        warnings.add("charset-fallback")
+    return found
 
 
 def _auto_submitted(value: Optional[str]) -> Optional[str]:
@@ -183,10 +192,23 @@ def _cached(part: Message, key: str, compute):
     return cache[key]
 
 
+def _media_type(value: str) -> str:
+    """The media type of a Content-Type value: comments removed, parameters dropped, trimmed."""
+    previous = None
+    while previous != value:  # innermost comments first, so nested ones go too
+        previous, value = value, re.sub(r"\([^()]*\)", " ", value)
+    return value.split(";", 1)[0].strip(" \t\r\n")
+
+
 def _content_type(part: Message) -> str:
     def compute() -> str:
         try:
-            return part.get_content_type().lower()
+            value = part.get("content-type")
+            if value is None:
+                return part.get_default_type()
+            media = _media_type(str(value)).lower()
+            # RFC 2045: a type the parser cannot read is text/plain (as the email package says).
+            return media if media.count("/") == 1 else "text/plain"
         except Exception:  # noqa: BLE001
             return "application/octet-stream"
     return _cached(part, "type", compute)
@@ -307,9 +329,23 @@ def _contains_text(part: Message, subtype: str, depth: int, warnings: _Warnings)
     return subtype == "html" or bool(_decode_leaf(part, _Warnings()).strip())
 
 
+_TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
+_MEDIA_TYPE = re.compile(rf"{_TOKEN}/{_TOKEN}")
+
+
+def _bad_media_type(part: Message) -> bool:
+    """Whether the part has a Content-Type field whose media type is not ``type/subtype``
+    (empty, or ``garbage``). The part is then read as RFC 2045 says (text/plain when there is
+    no slash), and the structure is malformed (§4.3.2), never guessed silently."""
+    value = part.get("content-type")
+    return value is not None and not _MEDIA_TYPE.fullmatch(_media_type(str(value)))
+
+
 def _walk(part: Message, body: _Body, warnings: _Warnings, depth: int = 0,
           selected: bool = True) -> None:
     ctype = _content_type(part)
+    if _bad_media_type(part):
+        warnings.add("malformed-mime")
     if depth > MAX_DEPTH:
         warnings.add("body-truncated")  # a depth limit dropped this part (§4.3.2)
         return
@@ -317,6 +353,16 @@ def _walk(part: Message, body: _Body, warnings: _Warnings, depth: int = 0,
         body.attachments.append(part)  # not descended into
         return
     if ctype.startswith("multipart/"):
+        try:
+            boundary = part.get_boundary()
+        except Exception:  # noqa: BLE001
+            boundary = None
+        if not boundary:
+            # §4.3.2: no boundary, or an empty one, is malformed; the part is not descended
+            # into (the email package would split an empty boundary at "--" lines).
+            warnings.add("malformed-mime")
+            body.attachments.append(part)
+            return
         children = _children(part)
         if not children and _cut_short(part, body.cut):
             return  # a limit dropped every part of it: body-truncated is already recorded
@@ -483,7 +529,11 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
         warnings.add("body-truncated")
     if shape.duplicate:
         warnings.add("duplicate-header")
-    message = BytesParser(policy=mimescan.POLICY).parsebytes(source[:shape.end] + shape.tail)
+    if shape.skipped or shape.unclosed:
+        warnings.add("malformed-mime")
+    if shape.fallback:
+        warnings.add("charset-fallback")
+    message = BytesParser(policy=mimescan.POLICY).parsebytes(shape.source(source))
 
     own_id = valid_message_id(first.get("message-id"))
     message_id = own_id or synthetic_message_id(octets)
@@ -495,8 +545,8 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
     if raw_date is not None and date is None:
         warnings.add("date-unparseable")
 
-    from_list = address_list(first.get("from"))
-    sender = address_list(first.get("sender"))
+    from_list = _addresses(first.get("from"), warnings, 1)
+    sender = _addresses(first.get("sender"), warnings, 1)
     subject = _subject(first.get("subject"), warnings)
     raw_in_reply_to = first.get("in-reply-to")
     references = extract_ids(first.get("references"))
@@ -512,11 +562,19 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
     text: Optional[str] = None
     text_source: Optional[str] = None
     hidden = False
+    def html_text(markup: str, selected: bool = True) -> Tuple[str, bool]:
+        result = render_html(markup)
+        if result.truncated and selected:
+            warnings.add("body-truncated")  # the open-element limit stopped the rendering
+        if result.failed:
+            warnings.add(INTERNAL_ERROR)
+        return result.text, result.hidden
+
     if body.leaves:
         rendered = []
         for kind, value in body.leaves:
             if kind == "html":
-                value, found = html_to_text(value)
+                value, found = html_text(value)
                 hidden = hidden or found
             rendered.append(value)
         text = "\n\n".join(rendered)
@@ -527,7 +585,7 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
     html = body.html if body.html is not None else (
         body.alternative_html if text_source == "text/plain" else None)
     if text_source == "text/plain" and body.alternative_html is not None:
-        alternative_text, found = html_to_text(body.alternative_html)
+        alternative_text, found = html_text(body.alternative_html, False)
         hidden = hidden or found
         if _mismatch(text or "", alternative_text):
             warnings.add("alternative-mismatch")
@@ -559,10 +617,10 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
         "metadata": {
             "from": from_list[0] if from_list else None,
             "sender": sender[0] if sender else None,
-            "replyTo": address_list(first.get("reply-to")),
-            "to": address_list(first.get("to")),
-            "cc": address_list(first.get("cc")),
-            "bcc": address_list(first.get("bcc")),
+            "replyTo": _addresses(first.get("reply-to"), warnings),
+            "to": _addresses(first.get("to"), warnings),
+            "cc": _addresses(first.get("cc"), warnings),
+            "bcc": _addresses(first.get("bcc"), warnings),
             "subject": subject,
             "date": date,
             "timestamp": timestamp,

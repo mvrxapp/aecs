@@ -8,7 +8,6 @@ import re
 from typing import List, Optional, Tuple
 
 from .charsets import decode as decode_charset
-from .charsets import decode_windows_1252
 
 _FOLD = re.compile(r"\r?\n(?=[ \t])")
 _LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
@@ -27,7 +26,15 @@ WHITE_SPACE = ("\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u200
 
 Field = Tuple[str, str, bool]  # (lowercased name, decoded unfolded value, charset fallback)
 
-_ENCODED_WORD = re.compile(r"=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=")
+_WS_CLASS = "".join(re.escape(ch) for ch in WHITE_SPACE)
+# §4.2: charset (non-empty) and payload hold no "?", no White_Space and no U+001C to U+001F.
+# Spelled out rather than \s, so the set does not depend on the regular expression engine.
+_EW_CHAR = f"[^?{_WS_CLASS}\x1c-\x1f]"
+_ENCODED_WORD = re.compile(f"=\\?({_EW_CHAR}+)\\?([BbQq])\\?({_EW_CHAR}*)\\?=")
+# A B payload: complete groups of four, padding only at the end of the last group.
+_BASE64_PAYLOAD = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
+# A Q escape: "=" and two ASCII hexadecimal digits, never int()'s sign or Unicode digits.
+_HEX_PAIR = re.compile(r"[0-9A-Fa-f]{2}")
 
 
 # Bounds on a header section (§4.3.2). The message's own header section is read whole or
@@ -48,7 +55,8 @@ def scan_header_section(octets: bytes, start: int = 0, max_bytes: int = MAX_HEAD
                         ) -> Tuple[List[RawField], int, bool, bool]:
     """Read one header section of ``octets`` from ``start``, in linear time.
 
-    §4.2: a line ends at CRLF or at a bare LF; a bare CR is part of the value. A line that
+    §4.2: a line ends at CRLF, at a bare LF or at the end of the octets, and a CR that is the
+    last octet belongs to that last line ending; any other bare CR is part of the value. A line that
     starts with space or tab continues the previous field (unfolding). A line with no colon
     is skipped. Returns the fields, the offset of the body, whether a limit was hit (the
     section is then incomplete) and whether a line was skipped (``malformed-mime``).
@@ -64,7 +72,8 @@ def scan_header_section(octets: bytes, start: int = 0, max_bytes: int = MAX_HEAD
         if line_end - start > max_bytes:
             return [], line_end, True, skipped
         line = octets[pos:end] if end >= 0 else octets[pos:]
-        if end >= 0 and line.endswith(b"\r"):
+        # A CR before the LF, or a CR that is the last octet, belongs to the line ending.
+        if line.endswith(b"\r"):
             line = line[:-1]
         pos = line_end
         if not line:
@@ -85,7 +94,8 @@ def header_fields(octets: bytes) -> Tuple[List[Field], int, bool]:
     """The message's header fields, each decoded on its own, the offset of the body, and
     whether a header line was skipped (§4.2 then requires ``malformed-mime``).
 
-    Each field is decoded as UTF-8 (RFC 6532), else windows-1252 with a charset fallback.
+    Each field is decoded as a text leaf with no charset (§4.2): a byte order mark decides,
+    else UTF-8 (RFC 6532), else windows-1252 with a charset fallback.
     Raises :class:`HeaderLimitError` when the header section passes ``MAX_HEADER_BYTES`` or
     ``MAX_HEADER_FIELDS``.
     """
@@ -95,10 +105,8 @@ def header_fields(octets: bytes) -> Tuple[List[Field], int, bool]:
             f"header section exceeds {MAX_HEADER_BYTES} octets or {MAX_HEADER_FIELDS} fields")
     decoded: List[Field] = []
     for name, value in fields:
-        try:
-            decoded.append((name, value.decode("utf-8"), False))
-        except UnicodeDecodeError:
-            decoded.append((name, decode_windows_1252(value), True))
+        text, fallback = decode_charset(value, None)
+        decoded.append((name, text, fallback))
     return decoded, body_start, skipped
 
 
@@ -116,6 +124,8 @@ def _decode_encoded_word(match: re.Match) -> Optional[Tuple[str, bool]]:
     charset = charset.split("*", 1)[0]  # RFC 2231 language suffix
     try:
         if encoding in "Bb":
+            if not _BASE64_PAYLOAD.fullmatch(payload):
+                return None
             octets = base64.b64decode(payload, validate=True)
         else:
             buffer = bytearray()
@@ -124,7 +134,7 @@ def _decode_encoded_word(match: re.Match) -> Optional[Tuple[str, bool]]:
                 ch = payload[i]
                 if ch == "=":
                     pair = payload[i + 1:i + 3]
-                    if len(pair) != 2:
+                    if not _HEX_PAIR.fullmatch(pair):
                         return None
                     buffer.append(int(pair, 16))
                     i += 3
@@ -205,11 +215,9 @@ def fix_surrogates(value: str) -> tuple[str, bool]:
     def decode_run(match: re.Match) -> str:
         nonlocal fallback
         octets = bytes(ord(ch) - 0xDC00 for ch in match.group(0))
-        try:
-            return octets.decode("utf-8")
-        except UnicodeDecodeError:
-            fallback = True
-            return decode_windows_1252(octets)
+        text, used = decode_charset(octets, None)
+        fallback = fallback or used
+        return text
 
     # Every octet of a multi-byte UTF-8 sequence is escaped, so each run decodes on its own.
     text = _ESCAPED_RUN.sub(decode_run, value)
