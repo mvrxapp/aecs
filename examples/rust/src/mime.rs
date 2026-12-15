@@ -4,11 +4,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use base64::alphabet;
-use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
-use base64::engine::DecodePaddingMode;
-use base64::Engine as _;
-
 use crate::content::to_lf;
 use crate::html::html_to_text;
 use crate::threading::strip_id;
@@ -60,7 +55,8 @@ pub struct Problems {
     pub alternative_mismatch: bool,
 }
 
-/// One header field: its lowercased name and its unfolded, trimmed value.
+/// One header field: its lowercased name and its unfolded value, trimmed of spaces and
+/// tabs only. Each structured reader trims or rejects any other whitespace itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
     pub name: String,
@@ -159,7 +155,9 @@ pub fn parse_headers(section: &[u8], problems: &mut Problems) -> HeaderSection {
         .into_iter()
         .map(|(name, value)| Header {
             name,
-            value: header_text(&value, problems).trim().to_string(),
+            value: header_text(&value, problems)
+                .trim_matches([' ', '\t'])
+                .to_string(),
         })
         .collect();
     HeaderSection { headers, truncated }
@@ -234,41 +232,67 @@ pub fn decode_charset(bytes: &[u8], label: Option<&str>) -> (String, bool) {
     }
 }
 
-const LENIENT_BASE64: GeneralPurpose = GeneralPurpose::new(
-    &alphabet::STANDARD,
-    GeneralPurposeConfig::new()
-        .with_encode_padding(false)
-        .with_decode_padding_mode(DecodePaddingMode::Indifferent)
-        .with_decode_allow_trailing_bits(true),
-);
-
-/// Decode base64 leniently: whitespace and stray characters are ignored. The flag is
-/// true when the input was not clean base64.
+/// Decode a `base64` body as §4.3.2 (RFC 2045 §6.8) describes: octets outside the
+/// alphabet and `=` are skipped, and decoding stops at the first `=`. Each group of four
+/// characters gives three octets; a final group of three or two gives two or one (unused
+/// bits ignored), and a final single character gives none. The flag is true unless the
+/// body, with CR, LF, space and tab removed, is complete groups of four with padding only
+/// at the end of the last group.
 pub fn decode_base64(input: &[u8]) -> (Vec<u8>, bool) {
-    let mut clean = Vec::with_capacity(input.len());
-    let mut malformed = false;
-    let mut padding_seen = false;
+    let mut out = Vec::with_capacity(input.len() / 4 * 3 + 3);
+    let mut bits: u32 = 0;
+    let mut count = 0;
     for &b in input {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'+' | b'/' => {
-                if padding_seen {
-                    malformed = true;
-                }
-                clean.push(b);
-            }
-            b'=' => padding_seen = true,
-            b' ' | b'\t' | b'\r' | b'\n' => {}
-            _ => malformed = true,
+        if b == b'=' {
+            break;
+        }
+        let Some(value) = base64_value(b) else {
+            continue;
+        };
+        bits = (bits << 6) | u32::from(value);
+        count += 1;
+        if count == 4 {
+            out.extend_from_slice(&bits.to_be_bytes()[1..]);
+            bits = 0;
+            count = 0;
         }
     }
-    if clean.len() % 4 == 1 {
-        clean.pop();
-        malformed = true;
+    match count {
+        3 => out.extend_from_slice(&(bits >> 2).to_be_bytes()[2..]),
+        2 => out.push((bits >> 4) as u8),
+        _ => {}
     }
-    match LENIENT_BASE64.decode(&clean) {
-        Ok(bytes) => (bytes, malformed),
-        Err(_) => (Vec::new(), true),
+    (out, !is_padded_base64(input))
+}
+
+fn base64_value(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
     }
+}
+
+/// True when `input`, with CR, LF, space and tab removed, is complete groups of four
+/// base64 characters with `=` or `==` padding only at the end of the last group.
+fn is_padded_base64(input: &[u8]) -> bool {
+    let compact: Vec<u8> = input
+        .iter()
+        .copied()
+        .filter(|b| !matches!(b, b'\r' | b'\n' | b' ' | b'\t'))
+        .collect();
+    if !compact.len().is_multiple_of(4) {
+        return false;
+    }
+    let padding = compact.iter().rev().take_while(|&&b| b == b'=').count();
+    padding <= 2
+        && (padding == 0 || compact.len() >= 4)
+        && compact[..compact.len() - padding]
+            .iter()
+            .all(|&b| base64_value(b).is_some())
 }
 
 fn hex_value(b: u8) -> Option<u8> {
@@ -450,7 +474,7 @@ fn decode_base64_strict(payload: &[u8]) -> Option<Vec<u8>> {
     if padding.len() != wanted {
         return None;
     }
-    LENIENT_BASE64.decode(data).ok()
+    Some(decode_base64(data).0)
 }
 
 /// The `Q` encoding (RFC 2047 §4.2): `_` is a space and `=` takes exactly two hex digits.
@@ -565,6 +589,123 @@ fn percent_decode(value: &str) -> Vec<u8> {
     out
 }
 
+/// `value` with RFC 5322 comments outside quoted strings removed; an unclosed comment runs
+/// to the end. Inside a quoted string or a comment, a backslash escapes the next character.
+fn remove_comments_outside_quotes(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if depth > 0 {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+        } else if quoted {
+            out.push(c);
+            if c == '\\' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            } else if c == '"' {
+                quoted = false;
+            }
+        } else if c == '(' {
+            depth = 1;
+        } else {
+            out.push(c);
+            quoted = c == '"';
+        }
+    }
+    out
+}
+
+/// An RFC 2045 token character: `!` to `~` other than `()<>@,;:\"/[]?=`.
+fn is_token_char(c: char) -> bool {
+    ('!'..='~').contains(&c) && !"()<>@,;:\\\"/[]?=".contains(c)
+}
+
+/// A `Content-Type` value read with the §4.3.2 grammar: `type "/" subtype *(";" [name "="
+/// value])` after comments outside quoted strings are removed, with optional spaces and
+/// tabs around every element. `type`, `subtype` and `name` are tokens; a value is a token
+/// or a closed quoted string. Returns `type/subtype` and the parameters, type, subtype and
+/// names ASCII-lowercased and the first of two parameters with one name kept, or `None`
+/// when the value does not match (malformed, the empty value included).
+pub fn media_type(value: &str) -> Option<Structured> {
+    let text: Vec<char> = remove_comments_outside_quotes(value).chars().collect();
+    let n = text.len();
+    let skip = |mut i: usize| {
+        while i < n && matches!(text[i], ' ' | '\t') {
+            i += 1;
+        }
+        i
+    };
+    let token = |i: usize| {
+        let mut j = i;
+        while j < n && is_token_char(text[j]) {
+            j += 1;
+        }
+        (j > i).then(|| (text[i..j].iter().collect::<String>(), j))
+    };
+    let (kind, i) = token(skip(0))?;
+    let i = skip(i);
+    if text.get(i) != Some(&'/') {
+        return None;
+    }
+    let (subtype, mut i) = token(skip(i + 1))?;
+    let mut params: Vec<(String, String)> = Vec::new();
+    i = skip(i);
+    while i < n {
+        if text[i] != ';' {
+            return None;
+        }
+        i = skip(i + 1);
+        if i >= n || text[i] == ';' {
+            continue;
+        }
+        let (name, after) = token(i)?;
+        i = skip(after);
+        if text.get(i) != Some(&'=') {
+            return None;
+        }
+        i = skip(i + 1);
+        let value = if text.get(i) == Some(&'"') {
+            let mut chars = String::new();
+            i += 1;
+            while i < n && text[i] != '"' {
+                if text[i] == '\\' && i + 1 < n {
+                    i += 1;
+                }
+                chars.push(text[i]);
+                i += 1;
+            }
+            if i >= n {
+                return None;
+            }
+            i += 1;
+            chars
+        } else {
+            let (value, after) = token(i)?;
+            i = after;
+            value
+        };
+        let name = name.to_ascii_lowercase();
+        if !params.iter().any(|(n, _)| *n == name) {
+            params.push((name, value));
+        }
+        i = skip(i);
+    }
+    Some(Structured {
+        value: format!("{kind}/{subtype}").to_ascii_lowercase(),
+        params,
+    })
+}
+
 /// One RFC 2231 section of a parameter: index, whether percent-encoded, raw value.
 type Section = (usize, bool, String);
 
@@ -659,7 +800,11 @@ pub fn parse_structured(value: &str, problems: &mut Problems) -> Structured {
 
 struct Node<'a> {
     headers: Vec<Header>,
+    /// The `Content-Type` read with the §4.3.2 grammar (raw parameter values), the default
+    /// type when the field is absent, or `application/octet-stream` when it is malformed.
     content_type: Structured,
+    /// The part's `Content-Type` field did not match the grammar.
+    type_malformed: bool,
     body: &'a [u8],
     children: Vec<Node<'a>>,
     multipart: bool,
@@ -679,18 +824,28 @@ impl Node<'_> {
             .unwrap_or_default()
     }
 
+    /// The decoded filename: `filename` of `Content-Disposition`, else `name` of a well
+    /// formed `Content-Type`, with RFC 2231 and RFC 2047 decoded.
     fn filename(&self, problems: &mut Problems) -> Option<String> {
         let disposition = self.disposition(problems);
         disposition
             .param("filename")
             .map(str::to_string)
-            .or_else(|| self.content_type.param("name").map(str::to_string))
+            .or_else(|| {
+                let value =
+                    first(&self.headers, "content-type").filter(|_| !self.type_malformed)?;
+                parse_structured(value, problems)
+                    .param("name")
+                    .map(str::to_string)
+            })
             .filter(|f| !f.is_empty())
     }
 
-    /// A `text/plain` or `text/html` part that is not an attachment and has no filename.
+    /// A `text/plain` or `text/html` part that is not an attachment and has no filename. A
+    /// malformed `Content-Type` is never a text leaf.
     fn is_text_leaf(&self, problems: &mut Problems) -> bool {
         !self.multipart
+            && !self.type_malformed
             && matches!(self.content_type.value.as_str(), "text/plain" | "text/html")
             && self.disposition(problems).value != "attachment"
             && self.filename(problems).is_none()
@@ -856,27 +1011,31 @@ fn build_from<'a>(
 ) -> Node<'a> {
     *count += 1;
     problems.duplicate_header |= has_duplicate(&headers);
-    let mut content_type = match first(&headers, "content-type") {
-        Some(value) => parse_structured(value, problems),
-        None => Structured {
-            value: default_type.to_string(),
-            params: Vec::new(),
+    let (content_type, type_malformed) = match first(&headers, "content-type") {
+        // §4.3.2: a malformed Content-Type is neither a text leaf nor a multipart.
+        Some(value) => match media_type(value) {
+            Some(content_type) => (content_type, false),
+            None => {
+                problems.malformed_mime = true;
+                let opaque = Structured {
+                    value: "application/octet-stream".into(),
+                    params: Vec::new(),
+                };
+                (opaque, true)
+            }
         },
+        None => {
+            let default = Structured {
+                value: default_type.to_string(),
+                params: Vec::new(),
+            };
+            (default, false)
+        }
     };
-    let well_formed = content_type
-        .value
-        .split_once('/')
-        .is_some_and(|(t, s)| !t.is_empty() && !s.is_empty() && !t.contains(char::is_whitespace));
-    if !well_formed {
-        problems.malformed_mime = true;
-        content_type = Structured {
-            value: "text/plain".into(),
-            params: content_type.params,
-        };
-    }
     let mut node = Node {
         headers,
         content_type,
+        type_malformed,
         body,
         children: Vec::new(),
         multipart: false,
@@ -1001,6 +1160,15 @@ fn first_html(node: &Node<'_>, problems: &mut Problems) -> Option<String> {
         .then(|| node.decoded_text(problems))
 }
 
+/// The first text/plain text leaf under `node`, decoded.
+fn first_plain(node: &Node<'_>, problems: &mut Problems) -> Option<String> {
+    if node.multipart {
+        return node.children.iter().find_map(|c| first_plain(c, problems));
+    }
+    (node.content_type.value == "text/plain" && node.is_text_leaf(problems))
+        .then(|| node.decoded_text(&mut Problems::default()))
+}
+
 /// Attachments of an unselected alternative: every leaf except text/plain and text/html.
 fn unselected(node: &Node<'_>, out: &mut Selection, problems: &mut Problems) {
     if node.multipart {
@@ -1051,6 +1219,24 @@ fn select(node: &Node<'_>, out: &mut Selection, problems: &mut Problems) {
                     select(child, out, problems);
                 } else {
                     unselected(child, out, problems);
+                }
+            }
+            if let Some((index, false)) = chosen {
+                // HTML was chosen because the plain alternative is empty: that differs
+                // materially from HTML with visible text (§7.1).
+                let plain = node
+                    .children
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != index)
+                    .find_map(|(_, c)| first_plain(c, problems));
+                if let Some(plain) = plain {
+                    let html = first_html(&node.children[index], &mut Problems::default())
+                        .map(|html| html_to_text(&html).text)
+                        .unwrap_or_default();
+                    if materially_different(&plain, &html) {
+                        problems.alternative_mismatch = true;
+                    }
                 }
             }
             if let Some((index, true)) = chosen {
@@ -1110,9 +1296,14 @@ fn words(text: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// A conservative heuristic for "differ materially" (§7.1): at least five distinct words
-/// and over a quarter of all distinct words appear in only one alternative.
+/// A conservative heuristic for "differ materially" (§7.1): one alternative has visible
+/// text (a letter or digit) and the other has none, or at least five distinct words and
+/// over a quarter of all distinct words appear in only one alternative.
 fn materially_different(plain: &str, html_text: &str) -> bool {
+    let visible = |text: &str| text.chars().any(char::is_alphanumeric);
+    if visible(plain) != visible(html_text) {
+        return true;
+    }
     let a = words(plain);
     let b = words(html_text);
     let only = a.symmetric_difference(&b).count();
@@ -1478,6 +1669,154 @@ mod tests {
         assert!(decode_base64(b"aGVsbG8*").1);
     }
 
+    /// §4.3.2 base64: characters outside the alphabet are skipped, decoding stops at the
+    /// first "=", and anything but complete padded groups is `malformed-mime`.
+    #[test]
+    fn base64_follows_rfc_2045() {
+        // Well formed: complete groups, padding only at the end, line breaks allowed.
+        assert_eq!(decode_base64(b"aGVsbG8="), (b"hello".to_vec(), false));
+        assert_eq!(
+            decode_base64(b"aGVs\r\nbG8h"),
+            (b"hell".iter().chain(b"o!").copied().collect(), false)
+        );
+        assert_eq!(decode_base64(b"aGk="), (b"hi".to_vec(), false));
+        assert_eq!(decode_base64(b"aA=="), (b"h".to_vec(), false));
+        assert_eq!(decode_base64(b""), (Vec::new(), false));
+        // Padding on every line: decoding stops at the first "=".
+        assert_eq!(
+            decode_base64(b"aGVsbG8=\r\naGVsbG8=\r\n"),
+            (b"hello".to_vec(), true)
+        );
+        // A plain-text footer after the padding is not decoded.
+        assert_eq!(
+            decode_base64(b"aGVsbG8=\r\n-- \r\nfooter\r\n"),
+            (b"hello".to_vec(), true)
+        );
+        // Characters outside the alphabet are skipped, with the warning.
+        assert_eq!(decode_base64(b"aG!Vs*bG8="), (b"hello".to_vec(), true));
+        // Unpadded final groups: three and two characters give two and one octets, one
+        // character gives none; unused bits are ignored.
+        assert_eq!(decode_base64(b"aGk"), (b"hi".to_vec(), true));
+        assert_eq!(decode_base64(b"aB"), (b"h".to_vec(), true));
+        assert_eq!(decode_base64(b"aGVsb"), (b"hel".to_vec(), true));
+        // Padding that is too long, or alone, is malformed.
+        assert!(decode_base64(b"aA===").1);
+        assert!(decode_base64(b"====").1);
+        assert!(decode_base64(b"aGVs=bG8").1);
+    }
+
+    /// Header values lose spaces and tabs at either end, never other White_Space, so a
+    /// structured reader sees U+00A0, U+3000, VT, FF and a bare CR.
+    #[test]
+    fn header_values_are_trimmed_of_space_and_tab_only() {
+        let mut problems = Problems::default();
+        let section = parse_headers(
+            "Date: \u{a0}Mon\u{a0}\r\nX-A:\t\u{3000}x \t\r\nX-B: \x0bx\x0c\r\nX-C:\rx\r\n"
+                .as_bytes(),
+            &mut problems,
+        );
+        let values: Vec<&str> = section.headers.iter().map(|h| h.value.as_str()).collect();
+        assert_eq!(values, ["\u{a0}Mon\u{a0}", "\u{3000}x", "\x0bx\x0c", "\rx"]);
+    }
+
+    /// §4.3.2 Content-Type grammar.
+    #[test]
+    fn content_type_grammar() {
+        let parsed = |v: &str| media_type(v).map(|s| (s.value, s.params));
+        let p = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect()
+        };
+        assert_eq!(
+            parsed("Text/HTML; Charset=\"UTF-8\""),
+            Some(("text/html".into(), p(&[("charset", "UTF-8")])))
+        );
+        // Spaces and tabs around every element, comments outside quotes, empty parameters.
+        assert_eq!(
+            parsed(" text / plain (c) ;; charset = windows-1251(x) ; "),
+            Some(("text/plain".into(), p(&[("charset", "windows-1251")])))
+        );
+        // A comment inside a quoted string stays; escapes are read.
+        assert_eq!(
+            parsed(r#"text/plain; name="a(b)\"c""#),
+            Some(("text/plain".into(), p(&[("name", "a(b)\"c")])))
+        );
+        // The first of two parameters with one name counts; charset* is another name.
+        assert_eq!(
+            parsed("text/plain; charset=utf-8; CHARSET=koi8-r; charset*=koi8-r"),
+            Some((
+                "text/plain".into(),
+                p(&[("charset", "utf-8"), ("charset*", "koi8-r")])
+            ))
+        );
+        // Malformed values.
+        for value in [
+            "",
+            "   ",
+            "text",
+            "text/",
+            "/plain",
+            "text/plain charset=utf-8",
+            "text/plain; charset",
+            "text/plain; charset=",
+            "text/plain; charset=\"utf-8",
+            "text/plain; charset=\"utf-8\" x",
+            "text/plain; charset=utf\u{e9}",
+            "text/plain\0",
+            "text/plain\u{a0}",
+            "\u{a0}text/plain",
+            "text/plain; a=b c",
+        ] {
+            assert_eq!(parsed(value), None, "{value:?}");
+        }
+    }
+
+    /// A malformed Content-Type is `malformed-mime` and neither a text leaf nor a
+    /// multipart: the message body is opaque, and a part is an attachment.
+    #[test]
+    fn malformed_content_type_is_opaque() {
+        for raw in [
+            &b"Content-Type:\r\n\r\nbody"[..],
+            b"Content-Type: text/plain charset=utf-8\r\n\r\nbody",
+            b"Content-Type: text/plain; charset=\"utf-8\r\n\r\nbody",
+            b"Content-Type: text/plain; charset=utf\xc3\xa9\r\n\r\nbody",
+            b"Content-Type: multipart/mixed boundary=b\r\n\r\n--b\r\n\r\nx\r\n--b--",
+        ] {
+            let (b, p) = body(raw);
+            assert_eq!(b.text, None, "{raw:?}");
+            assert!(p.malformed_mime, "{raw:?}");
+            assert_eq!(b.attachments[0].content_type, "application/octet-stream");
+        }
+        let (b, p) = body(b"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nkept\r\n--b\r\nContent-Type: text/plain; name=\"x\r\n\r\nopaque\r\n--b--");
+        assert_eq!(b.text.as_deref(), Some("kept"));
+        assert!(p.malformed_mime);
+        assert_eq!(b.attachments.len(), 1);
+        assert_eq!(b.attachments[0].filename, "");
+        // A well-formed value with comments and odd spacing is a text leaf.
+        let (b, p) =
+            body(b"Content-Type: text / plain (c); charset = \"windows-1251\"\r\n\r\n\xcf");
+        assert_eq!(b.text.as_deref(), Some("\u{41f}"));
+        assert_eq!(p, Problems::default());
+    }
+
+    /// §7.1: an empty plain alternative beside HTML with visible text differs materially.
+    #[test]
+    fn empty_plain_alternative_is_a_mismatch() {
+        let raw = b"Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n \r\n--b\r\nContent-Type: text/html\r\n\r\n<p>Pay now</p>\r\n--b--\r\n";
+        let (b, p) = body(raw);
+        assert_eq!(b.text.as_deref(), Some("Pay now"));
+        assert!(b.from_html);
+        assert!(p.alternative_mismatch);
+        // Both empty: no mismatch.
+        let raw = b"Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<p> </p>\r\n--b--\r\n";
+        assert!(!body(raw).1.alternative_mismatch);
+        // HTML alone (no plain alternative): no mismatch.
+        let raw = b"Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>Hi</p>\r\n--b--\r\n";
+        assert!(!body(raw).1.alternative_mismatch);
+    }
+
     #[test]
     fn alternative_prefers_plain_and_keeps_html() {
         let raw = b"Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHello there\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>Hello there</p>\r\n--b\r\nContent-Type: text/calendar\r\n\r\nBEGIN:VCALENDAR\r\n--b--\r\n";
@@ -1580,6 +1919,11 @@ mod tests {
             "iso-2022-kr",
             "x-user-defined",
             "\u{85}utf-8",
+            // Labels are trimmed of ASCII whitespace only.
+            "\u{a0}utf-8",
+            "utf-8\u{2003}",
+            "\x0butf-8",
+            "\u{feff}utf-8",
         ] {
             assert_eq!(
                 decode_charset(utf7, Some(label)),

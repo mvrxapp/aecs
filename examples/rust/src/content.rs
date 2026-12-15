@@ -179,8 +179,11 @@ fn history_start(lines: &[&str]) -> Option<usize> {
             return true;
         }
         if is_divider(line) {
-            // A divider directly above a history header block belongs to the history.
-            return next_non_empty(lines, i).is_some_and(|n| is_history_header_block(lines, n));
+            // A divider directly above an `Original Message` separator line or a history
+            // header block belongs to the history.
+            return next_non_empty(lines, i).is_some_and(|n| {
+                is_original_message(lines[n]) || is_history_header_block(lines, n)
+            });
         }
         is_history_header_block(lines, i)
     })
@@ -775,6 +778,11 @@ mod tests {
         );
         // A divider alone is not history.
         assert_eq!(cleaned("A\n\n_____\n\nB"), "A\n\n_____\n\nB");
+        // A divider directly above an `Original Message` separator is history too.
+        assert_eq!(
+            cleaned("Yes.\n\n__________\n\n-----Original Message-----\nFrom: a\nold"),
+            "Yes."
+        );
     }
 
     #[test]

@@ -109,8 +109,13 @@ read more than one way. They are this crate's choices, not requirements.
 - **`multipart/alternative`.** When several alternatives qualify, the first is selected.
   Non-text leaves inside an unselected alternative (for example images in its
   `multipart/related`) are attachments.
-- **`alternative-mismatch`.** "Differ materially" is a heuristic: five or more distinct
-  words, and over a quarter of all distinct words, in only one alternative.
+- **`alternative-mismatch`.** "Differ materially" is a heuristic: one alternative has a
+  letter or digit and the other none (so an empty plain alternative beside HTML with text
+  counts), or five or more distinct words, and over a quarter of all distinct words, are
+  in only one alternative.
+- **Malformed `Content-Type`.** A part whose `Content-Type` does not match the §4.3.2
+  grammar is an attachment with `contentType` `application/octet-stream`, and its `name`
+  parameter is not read.
 - **Addresses.** An entry's addr-spec is the text inside its first closed `<...>`, trimmed
   of White_Space, so `< a@example.com >` is a mailbox and `<@relay.example.com:a@example.com>`
   keeps the route. An unclosed `<` is not a bracket. Group syntax is flattened: a `:`
@@ -127,8 +132,9 @@ read more than one way. They are this crate's choices, not requirements.
 - **Hidden HTML.** Which element text belongs to is decided by the parts of the WHATWG
   tree construction algorithm that decide hiding, ported from the conformance checker:
   scope rules for end tags, implied end tags, raw text elements, foster parenting,
-  reopened formatting elements and the adoption agency algorithm. Quirks mode, `<select>`,
-  template contents and foreign content are not modelled. Inline styles of `font-size` or
+  reopened formatting elements, the adoption agency algorithm and the document mode from
+  the DOCTYPE. The first `frameset`, `select`, `svg`, `math`, `template` or `noscript`
+  start tag ends the readable content, as §4.3.3 requires. Inline styles of `font-size` or
   `opacity` zero are treated as hidden too (a SHOULD).
 - **Quoted HTML.** `<blockquote>` nesting deeper than 32 is written with 32 `> ` prefixes,
   so a run of unclosed blockquotes cannot make the text grow quadratically.

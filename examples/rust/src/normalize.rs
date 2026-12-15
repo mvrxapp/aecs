@@ -255,8 +255,10 @@ pub fn normalize_with(
     let (reply_to, to, cc, bcc) = (list("reply-to"), list("to"), list("cc"), list("bcc"));
     // `from` is the first mailbox (§4.2); rule 4 hashes its addr-spec, or "" when there
     // is none.
+    // The subject is trimmed of White_Space before decoding (§4.2); other header values
+    // are trimmed of spaces and tabs only.
     let subject = header("subject").map(|v| {
-        let (text, fell_back) = mime::decode_words(v);
+        let (text, fell_back) = mime::decode_words(v.trim());
         problems.charset_fallback |= fell_back;
         text
     });
@@ -442,6 +444,58 @@ mod tests {
         assert_eq!(v["processing"]["textSource"], "text/plain");
         assert_eq!(v["processing"]["warnings"], serde_json::json!([]));
         assert_eq!(v["processing"]["processedAt"], "2026-12-15T00:00:00Z");
+    }
+
+    /// Review round 4, B3: `Date` folding whitespace is space and tab only, so any other
+    /// whitespace around the value makes it unparseable, with `date-unparseable`, and rule
+    /// 4 hashes an empty date.
+    #[test]
+    fn date_is_trimmed_of_space_and_tab_only() {
+        let msg = |date: &[u8]| {
+            let mut raw = b"From: a@example.com\r\nSubject: s\r\nDate:".to_vec();
+            raw.extend_from_slice(date);
+            raw.extend_from_slice(b"\r\n\r\nbody");
+            nb(&raw)
+        };
+        let unparseable = msg(b"");
+        assert_eq!(unparseable["metadata"]["date"], serde_json::Value::Null);
+        for date in [
+            &b" \xc2\xa0Mon, 29 Jun 2026 10:00:00 +0000\xc2\xa0"[..],
+            b" \xe3\x80\x80Mon, 29 Jun 2026 10:00:00 +0000",
+            b" \x0bMon, 29 Jun 2026 10:00:00 +0000\x0c",
+            b"\rMon, 29 Jun 2026 10:00:00 +0000",
+            b"\r 2026-06-29T10:00:00Z",
+        ] {
+            let v = msg(date);
+            assert_eq!(v["metadata"]["date"], serde_json::Value::Null, "{date:?}");
+            assert_eq!(
+                v["metadata"]["timestamp"],
+                serde_json::Value::Null,
+                "{date:?}"
+            );
+            assert!(
+                warnings(&v).contains(&"date-unparseable".to_string()),
+                "{date:?}"
+            );
+            assert_eq!(
+                v["thread"]["threadId"], unparseable["thread"]["threadId"],
+                "{date:?}"
+            );
+        }
+        // Spaces, tabs and folding around the value are ignored.
+        let v = msg(b" \t Mon, 29 Jun 2026 10:00:00 +0000\r\n \t");
+        assert_eq!(v["metadata"]["date"], "2026-06-29T10:00:00Z");
+        assert!(!warnings(&v).contains(&"date-unparseable".to_string()));
+    }
+
+    /// The subject, Message-ID and addresses are still trimmed of White_Space, as §4.2 and
+    /// §5.1 say; only the header value itself is trimmed of spaces and tabs alone.
+    #[test]
+    fn unicode_trims_stay_where_the_specification_has_them() {
+        let v = nb("Subject:\u{a0} Hi\u{3000}\r\nMessage-ID: \u{a0}<a@example.com>\u{a0}\r\nFrom: \u{a0}a@example.com\u{a0}\r\n\r\nbody".as_bytes());
+        assert_eq!(v["metadata"]["subject"], "Hi");
+        assert_eq!(v["messageId"], "a@example.com");
+        assert_eq!(v["metadata"]["from"]["email"], "a@example.com");
     }
 
     #[test]

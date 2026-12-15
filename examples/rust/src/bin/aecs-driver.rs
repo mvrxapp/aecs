@@ -4,7 +4,7 @@
 
 use std::io::{BufRead, BufWriter, Write};
 
-use aecs_example::{address, content, dates, normalize, threading};
+use aecs_example::{content, dates, normalize, threading};
 use base64::Engine as _;
 use serde_json::{json, Value};
 
@@ -15,6 +15,8 @@ fn text(request: &Value, key: &str) -> Option<String> {
 fn handle(request: &Value) -> Value {
     match request.get("op").and_then(Value::as_str) {
         Some("threadId") => {
+            // Each element is one whole `References` header value: its Message-IDs are
+            // extracted (§5.2) and the results concatenated in element order.
             let references: Vec<String> = request
                 .get("references")
                 .and_then(Value::as_array)
@@ -28,10 +30,9 @@ fn handle(request: &Value) -> Value {
                 .unwrap_or_default();
             let message_id = text(request, "messageId");
             let in_reply_to = text(request, "inReplyTo");
-            // Rule 4 hashes the first mailbox's addr-spec, "" when there is none (§4.2, §5.5).
-            let from_email = text(request, "from")
-                .and_then(|from| address::first_mailbox(&from))
-                .map(|mailbox| mailbox.email);
+            // `from` is the addr-spec of `metadata.from`, or null, used as given: rule 4
+            // lowercases it (§5.5) but it is not parsed, unfolded or trimmed as a header.
+            let from_email = text(request, "from");
             let subject = text(request, "subject");
             let (date, _) = dates::normalize_date(text(request, "date").as_deref());
             let (thread_id, source) = threading::thread_id(&threading::ThreadInput {
