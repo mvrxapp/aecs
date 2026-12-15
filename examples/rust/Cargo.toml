@@ -1,0 +1,24 @@
+[package]
+name = "aecs-example"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+description = "Example Rust implementation of AECS-1 1.2 (draft). Not normative: the specification is."
+publish = false
+
+[lib]
+name = "aecs_example"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aecs-driver"
+path = "src/bin/aecs-driver.rs"
+
+[dependencies]
+base64 = "=0.23.1"
+encoding_rs = "=0.8.44"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+unicode-normalization = "=0.1.26"
