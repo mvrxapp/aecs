@@ -125,8 +125,10 @@ pub struct HeaderSection {
     pub truncated: bool,
 }
 
-/// Parse a header section into fields, in order. Folded lines are unfolded. A line that
-/// is neither a field nor a continuation is skipped. Reading stops at the header-size
+/// Parse a header section into fields, in order (§4.2). A line that starts with a space or
+/// tab continues the previous field; with no previous field it is read like any other
+/// line. A line with a colon is a field whose name is the text before the first colon,
+/// spaces and tabs trimmed. Any other line is skipped. Reading stops at the header-size
 /// bound, and the section is then marked truncated.
 pub fn parse_headers(section: &[u8], problems: &mut Problems) -> HeaderSection {
     let mut raw: Vec<(String, Vec<u8>)> = Vec::new();
@@ -144,23 +146,18 @@ pub fn parse_headers(section: &[u8], problems: &mut Problems) -> HeaderSection {
                     break;
                 }
                 value.extend_from_slice(line);
+                continue;
             }
-            continue;
         }
         let Some(colon) = line.iter().position(|&b| b == b':') else {
             continue;
         };
-        let name = &line[..colon];
-        let name_trimmed = trim_bytes(name);
-        if name_trimmed.is_empty() || name_trimmed.iter().any(|&b| b <= b' ' || b >= 0x7f) {
-            continue;
-        }
         octets += line.len() + 1;
         if octets > MAX_HEADER_BYTES || raw.len() == MAX_HEADER_FIELDS {
             truncated = true;
             break;
         }
-        let name = String::from_utf8_lossy(name_trimmed).to_ascii_lowercase();
+        let name = String::from_utf8_lossy(trim_space_tab(&line[..colon])).to_ascii_lowercase();
         raw.push((name, line[colon + 1..].to_vec()));
     }
     let headers = raw
@@ -173,14 +170,15 @@ pub fn parse_headers(section: &[u8], problems: &mut Problems) -> HeaderSection {
     HeaderSection { headers, truncated }
 }
 
-fn trim_bytes(bytes: &[u8]) -> &[u8] {
+/// `bytes` without leading and trailing spaces and tabs.
+fn trim_space_tab(bytes: &[u8]) -> &[u8] {
     let start = bytes
         .iter()
-        .position(|b| !b.is_ascii_whitespace())
+        .position(|b| !matches!(b, b' ' | b'\t'))
         .unwrap_or(bytes.len());
     let end = bytes
         .iter()
-        .rposition(|b| !b.is_ascii_whitespace())
+        .rposition(|b| !matches!(b, b' ' | b'\t'))
         .map_or(start, |p| p + 1);
     &bytes[start..end]
 }
@@ -306,119 +304,159 @@ pub fn decode_quoted_printable(input: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Decode RFC 2047 encoded words. Adjacent words separated only by whitespace are joined,
-/// and consecutive words in one charset are decoded together so a character split across
-/// words survives. A word in an unknown charset is kept as written.
+/// Whitespace as a regular expression's `\s` reads it in the reference checker: Unicode
+/// White_Space and the four information separators U+001C to U+001F. No part of an
+/// encoded word holds one.
+fn is_word_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// Decode RFC 2047 encoded words in an unstructured value (§4.2). Each word is decoded on
+/// its own, in its own charset, so octets split across words never join into one
+/// character. Whitespace between two decoded words is dropped. A word that is not
+/// syntactically valid (a `Q` escape that is not two hex digits, base64 that is not
+/// strictly valid, a non-ASCII payload) stays literal. A charset label that is unknown is
+/// treated as no charset, and the flag reports it. The flag is true when any word ignored
+/// a label, fell back to windows-1252 or used a replacement character.
 pub fn decode_words(input: &str) -> (String, bool) {
     let mut out = String::with_capacity(input.len());
     let mut fallback = false;
-    let mut pending: Option<(String, Vec<u8>)> = None;
-    let mut rest = input;
-
-    let flush = |pending: &mut Option<(String, Vec<u8>)>, out: &mut String, fallback: &mut bool| {
-        if let Some((charset, bytes)) = pending.take() {
-            let (text, fell_back) = decode_charset(&bytes, Some(&charset));
-            *fallback |= fell_back;
-            out.push_str(&text);
-        }
-    };
-
-    while let Some(start) = rest.find("=?") {
-        let (charset, bytes, len) = match parse_encoded_word(&rest[start..]) {
-            Parsed::Word(charset, bytes, len) => (charset, bytes, len),
-            Parsed::Skip(skip) => {
-                flush(&mut pending, &mut out, &mut fallback);
-                out.push_str(&rest[..start + skip]);
-                rest = &rest[start + skip..];
-                continue;
-            }
+    let mut last_was_word = false;
+    // Bytes of `input` already copied to `out` or consumed by a word.
+    let mut pos = 0;
+    let mut search = 0;
+    while let Some(offset) = input[search..].find("=?") {
+        let start = search + offset;
+        let Some((charset, encoding, payload, end)) = match_encoded_word(input, start) else {
+            search = start + 1;
+            continue;
         };
-        let before = &rest[..start];
-        let adjacent = pending.is_some() && before.chars().all(char::is_whitespace);
-        if !adjacent {
-            flush(&mut pending, &mut out, &mut fallback);
-            out.push_str(before);
-        }
-        match &mut pending {
-            Some((current, buffer)) if current.eq_ignore_ascii_case(&charset) => {
-                buffer.extend(bytes)
+        let between = &input[pos..start];
+        match decode_encoded_word(charset, encoding, payload) {
+            Some((text, fell_back)) => {
+                if !(last_was_word && between.chars().all(char::is_whitespace)) {
+                    out.push_str(between);
+                }
+                out.push_str(&text);
+                fallback |= fell_back;
+                last_was_word = true;
             }
-            _ => {
-                flush(&mut pending, &mut out, &mut fallback);
-                pending = Some((charset, bytes));
+            None => {
+                out.push_str(between);
+                out.push_str(&input[start..end]);
+                last_was_word = false;
             }
         }
-        rest = &rest[start + len..];
+        pos = end;
+        search = end;
     }
-    flush(&mut pending, &mut out, &mut fallback);
-    out.push_str(rest);
+    out.push_str(&input[pos..]);
     (out, fallback)
 }
 
-/// The result of reading one encoded word.
-enum Parsed {
-    /// (charset, octets, length in bytes).
-    Word(String, Vec<u8>, usize),
-    /// Not an encoded word: this many bytes of `s` cannot start one and are literal.
-    Skip(usize),
+/// Match `=?charset?B|Q?payload?=` at byte `start` of `s`, where neither the charset nor
+/// the payload holds `?` or whitespace and the charset is not empty. Returns the charset,
+/// the encoding letter, the payload and the byte offset just past the word.
+///
+/// Each part is the longest run that can hold it, so the scan from one `=?` stops at the
+/// third `?` after it: a header full of `=?` stays linear.
+fn match_encoded_word(s: &str, start: usize) -> Option<(&str, u8, &str, usize)> {
+    let part_end = |from: usize| {
+        s[from..]
+            .char_indices()
+            .find(|&(_, c)| c == '?' || is_word_space(c))
+            .map_or(s.len(), |(i, _)| from + i)
+    };
+    let charset_start = start + 2;
+    let charset_end = part_end(charset_start);
+    if charset_end == charset_start || s.as_bytes().get(charset_end) != Some(&b'?') {
+        return None;
+    }
+    let encoding = *s.as_bytes().get(charset_end + 1)?;
+    if !matches!(encoding, b'B' | b'b' | b'Q' | b'q')
+        || s.as_bytes().get(charset_end + 2) != Some(&b'?')
+    {
+        return None;
+    }
+    let payload_start = charset_end + 3;
+    let payload_end = part_end(payload_start);
+    if !s[payload_end..].starts_with("?=") {
+        return None;
+    }
+    Some((
+        &s[charset_start..charset_end],
+        encoding.to_ascii_uppercase(),
+        &s[payload_start..payload_end],
+        payload_end + 2,
+    ))
 }
 
-/// Parse one `=?charset?enc?text?=` at the start of `s`. No part of an encoded word holds
-/// whitespace, so the search for its end stops at the first whitespace, and a failed
-/// search says how far no later word can start either. That keeps a header full of
-/// `=?` linear rather than quadratic.
-fn parse_encoded_word(s: &str) -> Parsed {
-    let not_a_word = Parsed::Skip(2);
-    let Some(body) = s.strip_prefix("=?") else {
-        return not_a_word;
-    };
-    // Every later word needs a `?` after its own `=?`, so with no `?` left none can start.
-    let Some(q1) = body.find('?') else {
-        return Parsed::Skip(s.len());
-    };
-    let charset = body[..q1].split('*').next().unwrap_or("");
-    if charset.is_empty()
-        || charset.contains(char::is_whitespace)
-        || encoding_rs::Encoding::for_label(charset.as_bytes()).is_none()
-    {
-        return not_a_word;
+/// Decode one encoded word's payload and charset, or `None` when it is not valid and so
+/// stays literal. Any RFC 2231 language suffix (`*lang`) of the charset is dropped.
+fn decode_encoded_word(charset: &str, encoding: u8, payload: &str) -> Option<(String, bool)> {
+    if !payload.is_ascii() {
+        return None;
     }
-    let after = &body[q1 + 1..];
-    let Some(q2) = after.find('?') else {
-        return Parsed::Skip(s.len());
-    };
-    let encoding = &after[..q2];
-    if !encoding.eq_ignore_ascii_case("b") && !encoding.eq_ignore_ascii_case("q") {
-        return not_a_word;
-    }
-    let text_start = &after[q2 + 1..];
-    let text_offset = 2 + q1 + 1 + q2 + 1;
-    let mut end = None;
-    for (i, c) in text_start.char_indices() {
-        if c.is_whitespace() {
-            // A later word starting before this whitespace has its text after ours and
-            // would reach the same whitespace without an end: none can start before it.
-            return Parsed::Skip(text_offset + i);
-        }
-        if c == '?' && text_start.as_bytes().get(i + 1) == Some(&b'=') {
-            end = Some(i);
-            break;
-        }
-    }
-    let Some(end) = end else {
-        return Parsed::Skip(s.len());
-    };
-    let text = &text_start[..end];
-    let bytes = if encoding.eq_ignore_ascii_case("b") {
-        decode_base64(text.as_bytes()).0
+    let octets = if encoding == b'B' {
+        decode_base64_strict(payload.as_bytes())?
     } else {
-        let underscores: Vec<u8> = text
-            .bytes()
-            .map(|b| if b == b'_' { b' ' } else { b })
-            .collect();
-        decode_quoted_printable(&underscores)
+        decode_q(payload.as_bytes())?
     };
-    Parsed::Word(charset.to_string(), bytes, text_offset + end + 2)
+    let charset = charset.split('*').next().unwrap_or("");
+    Some(decode_charset(&octets, Some(charset)))
+}
+
+/// Strict base64 (RFC 4648 §4): only the alphabet, then the padding that completes the
+/// last group and nothing after it. An empty payload is valid. Unused trailing bits are
+/// allowed.
+fn decode_base64_strict(payload: &[u8]) -> Option<Vec<u8>> {
+    let data_len = payload
+        .iter()
+        .position(|&b| b == b'=')
+        .unwrap_or(payload.len());
+    let (data, padding) = payload.split_at(data_len);
+    if padding.iter().any(|&b| b != b'=')
+        || !data
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+    {
+        return None;
+    }
+    let wanted = match data.len() % 4 {
+        0 => 0,
+        2 => 2,
+        3 => 1,
+        _ => return None,
+    };
+    if padding.len() != wanted {
+        return None;
+    }
+    LENIENT_BASE64.decode(data).ok()
+}
+
+/// The `Q` encoding (RFC 2047 §4.2): `_` is a space and `=` takes exactly two hex digits.
+fn decode_q(payload: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(payload.len());
+    let mut i = 0;
+    while i < payload.len() {
+        match payload[i] {
+            b'=' => {
+                let hi = hex_value(*payload.get(i + 1)?)?;
+                let lo = hex_value(*payload.get(i + 2)?)?;
+                out.push(hi * 16 + lo);
+                i += 3;
+            }
+            b'_' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    Some(out)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1085,7 +1123,7 @@ pub fn read_body(headers: Vec<Header>, body: &[u8], problems: &mut Problems) -> 
                     problems.hidden_content |= rendered.hidden_content;
                     rendered.text
                 } else {
-                    text.trim_end_matches('\n').to_string()
+                    text.clone()
                 }
             })
             .collect();
@@ -1094,11 +1132,12 @@ pub fn read_body(headers: Vec<Header>, body: &[u8], problems: &mut Problems) -> 
             .map(String::as_str)
             .filter(|t| !t.trim().is_empty())
             .collect();
-        Some(if non_blank.is_empty() {
-            rendered.join("\n\n")
+        let parts = if non_blank.is_empty() {
+            rendered.iter().map(String::as_str).collect()
         } else {
-            non_blank.join("\n\n")
-        })
+            non_blank
+        };
+        Some(join_leaves(&parts))
     };
     Body {
         text,
@@ -1106,6 +1145,22 @@ pub fn read_body(headers: Vec<Header>, body: &[u8], problems: &mut Problems) -> 
         from_html,
         attachments: selection.attachments,
     }
+}
+
+/// Text leaves joined with one blank line between them (§4.3.2). A leaf's own trailing
+/// line breaks are kept: the separator only ends its last line and adds the blank line.
+fn join_leaves(parts: &[&str]) -> String {
+    let mut out = String::new();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push('\n');
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1138,6 +1193,54 @@ mod tests {
         );
     }
 
+    fn names_and_values(section: &[u8]) -> Vec<(String, String)> {
+        let mut p = Problems::default();
+        let headers = parse_headers(section, &mut p).headers;
+        assert_eq!(p, Problems::default(), "no warning for {section:?}");
+        headers.into_iter().map(|h| (h.name, h.value)).collect()
+    }
+
+    fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+        items
+            .iter()
+            .map(|(n, v)| (n.to_string(), v.to_string()))
+            .collect()
+    }
+
+    /// §4.2: a header line that is neither a field nor a continuation is skipped without a
+    /// warning, and reading goes on, so a later Message-ID is still found.
+    #[test]
+    fn non_field_lines_are_skipped() {
+        assert_eq!(
+            names_and_values(b"From: a@example.com\r\ngarbage\r\nMessage-ID: <a@example.com>\r\n"),
+            pairs(&[("from", "a@example.com"), ("message-id", "<a@example.com>")])
+        );
+        // A continuation after a skipped line still continues the last field.
+        assert_eq!(
+            names_and_values(b"Subject: a\nnoise\n b\n"),
+            pairs(&[("subject", "a b")])
+        );
+        // Any text before the first colon is a name, spaces and tabs trimmed.
+        assert_eq!(
+            names_and_values(b"X Y : 1\r\n: 2\r\n"),
+            pairs(&[("x y", "1"), ("", "2")])
+        );
+    }
+
+    /// §4.2: a line that starts with whitespace and has no field before it is read like
+    /// any other line: a field when it has a colon, otherwise skipped.
+    #[test]
+    fn a_whitespace_led_first_line_is_read_as_a_line() {
+        assert_eq!(
+            names_and_values(b" Subject: hi\r\n\tmore\r\nTo: b@example.com\r\n"),
+            pairs(&[("subject", "hi\tmore"), ("to", "b@example.com")])
+        );
+        assert_eq!(
+            names_and_values(b"  junk\r\nTo: b@example.com\r\n"),
+            pairs(&[("to", "b@example.com")])
+        );
+    }
+
     #[test]
     fn encoded_words() {
         assert_eq!(
@@ -1148,22 +1251,82 @@ mod tests {
             decode_words("=?utf-8?B?w6k=?= =?utf-8?B?w6k=?=").0,
             "\u{e9}\u{e9}"
         );
-        // A character split across two words.
+        // Each word is decoded on its own: a character split across two words gives a
+        // replacement character for each half, never the joined character.
         assert_eq!(
-            decode_words("=?utf-8?B?ww==?= =?utf-8?B?qQ==?=").0,
-            "\u{e9}"
+            decode_words("=?utf-8?B?ww==?= =?utf-8?B?qQ==?="),
+            ("\u{fffd}\u{fffd}".to_string(), true)
+        );
+        assert_eq!(
+            decode_words("=?utf-8?Q?=C3?= =?utf-8?Q?=A9?="),
+            ("\u{fffd}\u{fffd}".to_string(), true)
         );
         assert_eq!(
             decode_words("a =?iso-8859-1?q?caf=E9?= b").0,
             "a caf\u{e9} b"
         );
-        assert_eq!(decode_words("=?x-unknown?q?a?=").0, "=?x-unknown?q?a?=");
         assert_eq!(decode_words("=?broken").0, "=?broken");
         assert_eq!(
             decode_words("=?utf-8?q?a b?= =?utf-8?q?ok?=").0,
             "=?utf-8?q?a b?= ok"
         );
         assert_eq!(decode_words("=?utf-8?x?a?= z").0, "=?utf-8?x?a?= z");
+        // A `?` inside the payload ends it, so the word is not valid.
+        assert_eq!(decode_words("=?utf-8?q?a?b?=").0, "=?utf-8?q?a?b?=");
+        // The language suffix of RFC 2231 is dropped from the charset.
+        assert_eq!(decode_words("=?utf-8*en?q?hi?="), ("hi".to_string(), false));
+    }
+
+    /// §4.2, §4.3.2: an unknown charset label is treated as no charset (UTF-8 when valid,
+    /// windows-1252 otherwise) and the label is reported as ignored.
+    #[test]
+    fn encoded_words_in_unknown_charsets() {
+        assert_eq!(decode_words("=?x-unknown?q?a?="), ("a".to_string(), true));
+        assert_eq!(
+            decode_words("=?x-unknown?q?caf=C3=A9?="),
+            ("caf\u{e9}".to_string(), true)
+        );
+        assert_eq!(
+            decode_words("=?x-unknown?q?caf=E9?="),
+            ("caf\u{e9}".to_string(), true)
+        );
+        assert_eq!(
+            decode_words("=?utf-7?B?K0FHRS0=?="),
+            ("+AGE-".to_string(), true)
+        );
+        assert_eq!(decode_words("=?utf-8?q?a?="), ("a".to_string(), false));
+    }
+
+    /// §4.2: a syntactically invalid encoded word stays literal, and whitespace before it
+    /// is kept even when the word before was decoded.
+    #[test]
+    fn invalid_encoded_words_stay_literal() {
+        for word in [
+            "=?utf-8?Q?=ZZ?=",
+            "=?utf-8?Q?a=?=",
+            "=?utf-8?Q?a=4?=",
+            "=?utf-8?Q?caf\u{e9}?=",
+            "=?utf-8?B?QQ?=",
+            "=?utf-8?B?QQ=?=",
+            "=?utf-8?B?QUJD=?=",
+            "=?utf-8?B?Q===?=",
+            "=?utf-8?B?QQ==QQ==?=",
+            "=?utf-8?B?QU*D?=",
+            "=?utf-8?B?=?=",
+        ] {
+            assert_eq!(decode_words(word), (word.to_string(), false), "{word}");
+        }
+        assert_eq!(
+            decode_words("=?utf-8?q?a?= =?utf-8?Q?=ZZ?= =?utf-8?q?b?="),
+            ("a =?utf-8?Q?=ZZ?= b".to_string(), false)
+        );
+        // Strictly valid base64, including an empty payload and unused trailing bits.
+        assert_eq!(decode_words("=?utf-8?B??=").0, "");
+        assert_eq!(decode_words("=?utf-8?B?QR==?=").0, "A");
+        assert_eq!(decode_words("=?utf-8?B?QUI=?=").0, "AB");
+        assert_eq!(decode_words("=?utf-8?B?QUJD?=").0, "ABC");
+        // A failed match is retried from the next `=?`.
+        assert_eq!(decode_words("=?=?utf-8?q?a?=").0, "=?a");
     }
 
     /// Hostile headers full of `=?` or parameters must stay linear, not quadratic.

@@ -107,11 +107,21 @@ read more than one way. They are this crate's choices, not requirements.
   `multipart/related`) are attachments.
 - **`alternative-mismatch`.** "Differ materially" is a heuristic: five or more distinct
   words, and over a quarter of all distinct words, in only one alternative.
-- **Addresses.** §4.2 takes an entry's addr-spec as the text inside its `<...>`. This
-  crate takes it as written, untrimmed and with any obsolete route, so `< a@example.com >`
-  is not a mailbox and `<@relay.example.com:a@example.com>` keeps the route. Group syntax
-  is flattened: a group's display name and closing `;` are not entries. The same mailbox
-  test applies to every address list, not only `From`.
+- **Addresses.** An entry's addr-spec is the text inside its first closed `<...>`, trimmed
+  of White_Space, so `< a@example.com >` is a mailbox and `<@relay.example.com:a@example.com>`
+  keeps the route. An unclosed `<` is not a bracket. Group syntax is flattened: a `:`
+  discards the text before it and a `;` ends an entry. A display name is the text before
+  the `<` with comments and double quotes removed, then decoded; an entry without brackets
+  has none. The same mailbox test applies to every address list, not only `From`.
+- **Encoded words.** Each word is decoded on its own, so a character split across two
+  words becomes two replacement characters. A word that is not strictly valid (a `Q`
+  escape that is not two hex digits, base64 with wrong padding) stays literal; a word in
+  an unknown charset is decoded as no charset and adds `charset-fallback`.
+- **Header lines.** A line that is neither a field nor a continuation is skipped without a
+  warning. A line that starts with whitespace before any field is read as an ordinary line.
+- **Hidden HTML.** An unclosed hidden element ends where an HTML parser would end it (at
+  the end of an element around it, or for `<p>` at a paragraph-closing tag), and a
+  self-closing slash on an element that is not void is ignored, as in HTML.
 - **Quoted HTML.** `<blockquote>` nesting deeper than 32 is written with 32 `> ` prefixes,
   so a run of unclosed blockquotes cannot make the text grow quadratically.
 - **`security`.** Only `sourceDigest` is populated, because it is the only fact this

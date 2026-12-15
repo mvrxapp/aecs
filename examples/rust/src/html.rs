@@ -1,6 +1,8 @@
 //! Deriving `text` from HTML (AECS-1 §4.3.3). A small tolerant tokeniser, not a full
 //! HTML parser: it never fetches anything and never fails.
 
+use std::collections::HashMap;
+
 /// Text rendered from HTML, and whether content hidden from a human reader was removed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HtmlText {
@@ -59,6 +61,59 @@ const BLOCK: &[&str] = &[
     "details",
 ];
 
+/// Start tags that close an open `<p>` (HTML: "close a p element").
+const CLOSES_P: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "center",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hgroup",
+    "hr",
+    "li",
+    "listing",
+    "main",
+    "menu",
+    "nav",
+    "ol",
+    "p",
+    "plaintext",
+    "pre",
+    "section",
+    "summary",
+    "table",
+    "ul",
+    "xmp",
+];
+/// Elements that bound button scope: an open `<p>` inside one of them is not closed by
+/// a paragraph-closing tag inside it.
+const BUTTON_SCOPE: &[&str] = &[
+    "applet", "button", "caption", "html", "marquee", "object", "table", "td", "template", "th",
+];
+/// Phrasing (inline) elements. An end tag of one of these never closes an open block.
+const PHRASING: &[&str] = &[
+    "a", "abbr", "b", "bdi", "bdo", "big", "cite", "code", "data", "dfn", "em", "font", "i", "kbd",
+    "label", "mark", "nobr", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup",
+    "time", "tt", "u", "var",
+];
+
 /// Deepest `<blockquote>` nesting written as `> ` prefixes. Deeper quotes keep this
 /// prefix, so a run of unclosed blockquotes cannot make the text grow quadratically.
 const MAX_QUOTE_DEPTH: usize = 32;
@@ -79,6 +134,40 @@ impl Tag {
     }
 }
 
+/// An element whose content is being dropped.
+struct Skip {
+    name: String,
+    /// Dropped because it is hidden (§4.3.3), rather than `<head>` or `<template>`.
+    hidden: bool,
+    /// Elements opened inside it and not yet closed, by name.
+    inner: HashMap<String, usize>,
+    /// How many of those bound button scope.
+    inner_scopes: usize,
+}
+
+impl Skip {
+    fn open_inner(&mut self, name: &str) {
+        *self.inner.entry(name.to_string()).or_default() += 1;
+        if BUTTON_SCOPE.contains(&name) {
+            self.inner_scopes += 1;
+        }
+    }
+
+    /// Close an element opened inside, returning false when none of that name is open.
+    fn close_inner(&mut self, name: &str) -> bool {
+        match self.inner.get_mut(name).filter(|c| **c > 0) {
+            Some(count) => {
+                *count -= 1;
+                if BUTTON_SCOPE.contains(&name) {
+                    self.inner_scopes -= 1;
+                }
+                true
+            }
+            None => false,
+        }
+    }
+}
+
 struct Anchor {
     href: Option<String>,
     text: String,
@@ -92,8 +181,11 @@ struct Renderer {
     quote_depth: usize,
     pre_depth: usize,
     anchors: Vec<Anchor>,
-    /// Element being skipped, with its nesting depth.
-    skip: Option<(String, usize)>,
+    /// Element being skipped.
+    skip: Option<Skip>,
+    /// Elements open outside any skip, by name: an end tag closes a hidden element only
+    /// when it ends an element that is open around it.
+    open: HashMap<String, usize>,
     hidden_content: bool,
 }
 
@@ -108,6 +200,7 @@ impl Renderer {
             pre_depth: 0,
             anchors: Vec::new(),
             skip: None,
+            open: HashMap::new(),
             hidden_content: false,
         }
     }
@@ -165,46 +258,106 @@ impl Renderer {
         }
     }
 
-    fn start_skip(&mut self, name: &str) {
-        self.skip = Some((name.to_string(), 1));
+    fn start_skip(&mut self, name: &str, hidden: bool) {
+        self.skip = Some(Skip {
+            name: name.to_string(),
+            hidden,
+            inner: HashMap::new(),
+            inner_scopes: 0,
+        });
+    }
+
+    /// Handle a tag while an element is skipped. Returns true when the tag is consumed;
+    /// false when it ended the skip and is to be handled as an ordinary tag.
+    ///
+    /// The skipped element ends at its own end tag. A hidden element also ends, as in an
+    /// HTML parser, at the end tag of an element open around it (except that an inline
+    /// end tag does not end a hidden block), and a hidden `<p>` ends at a start tag that
+    /// closes a paragraph. So an unclosed hidden element hides its own content and
+    /// nothing after it.
+    fn skipped_tag(&mut self, tag: &Tag) -> bool {
+        let name = tag.name.as_str();
+        let Some(skip) = &mut self.skip else {
+            return false;
+        };
+        if !tag.end {
+            if skip.name == "head" && name == "body" {
+                self.skip = None;
+                return false;
+            }
+            if skip.hidden && skip.name == "p" && CLOSES_P.contains(&name) && skip.inner_scopes == 0
+            {
+                self.skip = None;
+                return false;
+            }
+            if !VOID.contains(&name) && (skip.hidden || !tag.self_closing) {
+                skip.open_inner(name);
+            }
+            return true;
+        }
+        if skip.close_inner(name) {
+            return true;
+        }
+        if skip.name == name {
+            self.skip = None;
+            return true;
+        }
+        let closes_ancestor = skip.hidden
+            && self.open.get(name).is_some_and(|&c| c > 0)
+            && (PHRASING.contains(&skip.name.as_str()) || !PHRASING.contains(&name));
+        if closes_ancestor {
+            self.skip = None;
+            return false;
+        }
+        true
+    }
+
+    /// The raw-text element `name` was read to its end tag.
+    fn raw_text_closed(&mut self, name: &str) {
+        match &mut self.skip {
+            Some(skip) => {
+                if !skip.close_inner(name) && skip.name == name {
+                    self.skip = None;
+                }
+            }
+            None => self.close(name),
+        }
+    }
+
+    fn close(&mut self, name: &str) {
+        if let Some(count) = self.open.get_mut(name) {
+            *count = count.saturating_sub(1);
+        }
     }
 
     fn tag(&mut self, tag: &Tag) {
         let name = tag.name.as_str();
-        if let Some((skipping, depth)) = &mut self.skip {
-            if skipping == "head" && name == "body" && !tag.end {
-                self.skip = None;
-            } else {
-                if skipping == name && !VOID.contains(&name) && !tag.self_closing {
-                    if tag.end {
-                        *depth -= 1;
-                    } else {
-                        *depth += 1;
-                    }
-                }
-                if *depth == 0 {
-                    self.skip = None;
-                }
-                return;
-            }
+        if self.skip.is_some() && self.skipped_tag(tag) {
+            return;
         }
         if tag.end {
+            self.close(name);
             self.end_tag(name);
             return;
         }
         let void = VOID.contains(&name) || tag.self_closing;
         if name == "head" || name == "template" {
             if !void {
-                self.start_skip(name);
+                self.start_skip(name, false);
             }
             return;
         }
+        // A self-closing slash on an element that is not void is ignored, as in HTML, so
+        // `<span hidden/>` hides what follows it up to the end of its parent.
         if is_hidden(tag) {
-            if !void {
+            if !VOID.contains(&name) {
                 self.hidden_content = true;
-                self.start_skip(name);
+                self.start_skip(name, true);
             }
             return;
+        }
+        if !void {
+            *self.open.entry(name.to_string()).or_default() += 1;
         }
         match name {
             "br" => self.newline(),
@@ -310,29 +463,53 @@ fn same_target(visible: &str, href: &str) -> bool {
 
 /// `hidden` attribute, or inline style that hides the element (§4.3.3).
 fn is_hidden(tag: &Tag) -> bool {
-    if tag.attr("hidden").is_some() {
-        return true;
-    }
-    let Some(style) = tag.attr("style") else {
-        return false;
-    };
-    let style: String = style
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_ascii_lowercase();
+    tag.attr("hidden").is_some() || tag.attr("style").is_some_and(style_hides)
+}
+
+/// Whether an inline style (already decoded) hides its element (§4.3.3): with CSS
+/// comments removed, some declaration is `display:none` or `visibility:hidden`, or
+/// `font-size` or `opacity` is zero. Names and values are trimmed of ASCII whitespace, a
+/// trailing `!important` is dropped, and the comparison ignores ASCII case.
+fn style_hides(style: &str) -> bool {
+    let style = remove_css_comments(style);
     style.split(';').any(|declaration| {
-        let Some((property, value)) = declaration.split_once(':') else {
+        let Some((name, value)) = declaration.split_once(':') else {
             return false;
         };
-        let value = value.trim_end_matches("!important");
-        match property {
+        let name = name.trim_matches(|c: char| c.is_ascii_whitespace());
+        let mut value = value.trim_matches(|c: char| c.is_ascii_whitespace());
+        if value.len() >= "!important".len()
+            && value.is_char_boundary(value.len() - "!important".len())
+            && value[value.len() - "!important".len()..].eq_ignore_ascii_case("!important")
+        {
+            value = value[..value.len() - "!important".len()]
+                .trim_end_matches(|c: char| c.is_ascii_whitespace());
+        }
+        let name = name.to_ascii_lowercase();
+        let value = value.to_ascii_lowercase();
+        match name.as_str() {
             "display" => value == "none",
-            "visibility" => value == "hidden" || value == "collapse",
-            "opacity" | "font-size" => is_zero(value),
+            "visibility" => value == "hidden",
+            "opacity" | "font-size" => is_zero(&value),
             _ => false,
         }
     })
+}
+
+/// `style` with every CSS comment removed: `/*` to the next `*/`, or to the end when the
+/// comment is not closed. Linear in the length of `style`.
+fn remove_css_comments(style: &str) -> String {
+    let mut out = String::with_capacity(style.len());
+    let mut rest = style;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        match rest[start + 2..].find("*/") {
+            Some(end) => rest = &rest[start + 2 + end + 2..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `0`, `0px`, `0.0em`, `0%` and the like.
@@ -631,12 +808,7 @@ pub fn html_to_text(html: &str) -> HtmlText {
                 let gt = html[close..]
                     .find('>')
                     .map_or(html.len(), |p| close + p + 1);
-                if r.skip
-                    .as_ref()
-                    .is_some_and(|(n, d)| n == &tag.name && *d == 1)
-                {
-                    r.skip = None;
-                }
+                r.raw_text_closed(&tag.name);
                 i = gt;
                 text_start = gt;
             }
@@ -677,6 +849,106 @@ mod tests {
         );
         assert_eq!(out.text, "Shown\n\nhalf");
         assert!(out.hidden_content);
+    }
+
+    /// §4.3.3: CSS comments are removed before an inline style is matched, and an
+    /// unclosed comment runs to the end of the style.
+    #[test]
+    fn css_comments_do_not_hide_hiding_styles() {
+        for style in [
+            "/**/display:none",
+            "display:none/* x */",
+            "display/* a */:/* b */none",
+            "color:red;/* ; */display:none",
+            "DISPLAY : None",
+            "display:none !important",
+            "display:none!IMPORTANT",
+            "visibility:/*x*/hidden",
+            "display:no/**/ne",
+            "font-size:/**/0px",
+            "display:none;/* unclosed",
+            "display:none /* unclosed ; color: red",
+        ] {
+            let out = html_to_text(&format!(
+                "<p>Shown</p><span style=\"{style}\">secret</span>"
+            ));
+            assert_eq!(out.text, "Shown", "{style}");
+            assert!(out.hidden_content, "{style}");
+        }
+        // Character references are decoded before matching.
+        let out = html_to_text("<span style=\"display&#58;none\">secret</span>ok");
+        assert_eq!((out.text.as_str(), out.hidden_content), ("ok", true));
+        for style in [
+            "/* display:none */",
+            "color:red /* display:none",
+            "display:/* none */block",
+            "visibility:visible",
+            "visibility:collapse",
+        ] {
+            let out = html_to_text(&format!("<span style=\"{style}\">shown</span>"));
+            assert_eq!(out.text, "shown", "{style}");
+            assert!(!out.hidden_content, "{style}");
+        }
+        // Linear on a style full of comment openers.
+        let style = "a/* ".repeat(200_000);
+        assert_eq!(remove_css_comments(&style), "a");
+        let style = "/**/".repeat(200_000) + "display:none";
+        assert_eq!(remove_css_comments(&style), "display:none");
+    }
+
+    /// An unclosed hidden `<p>` ends where HTML ends a paragraph, so it hides only its own
+    /// content; a self-closing slash on it is ignored, as in HTML.
+    #[test]
+    fn a_hidden_paragraph_ends_where_html_ends_it() {
+        assert_eq!(
+            t("<p hidden>secret<p>visible</p><p>more</p>"),
+            "visible\n\nmore"
+        );
+        assert_eq!(
+            t("<p style=\"display:none\"/>secret<div>visible</div>"),
+            "visible"
+        );
+        assert_eq!(t("<div><p hidden>secret</div>after"), "after");
+        assert_eq!(t("<p hidden>secret <b>bold</b><h1>Title</h1>"), "Title");
+        // Inline elements do not end a paragraph, and an unclosed one runs to the end.
+        assert_eq!(t("<p hidden>a<span>b</span>c<i>d"), "");
+        assert_eq!(t("<p hidden><span>x</span>y<p>z"), "z");
+        assert_eq!(t("<p hidden><span><x-y>x<div>z"), "z");
+        // Inside a button the paragraph is out of scope, so a block there does not end it.
+        assert_eq!(t("<p hidden><button>x<div>y</div></button>z"), "");
+        // A stray end tag of an element that is not open is ignored.
+        assert_eq!(t("<p hidden>secret</div>still hidden"), "");
+        assert!(html_to_text("<p hidden/>x").hidden_content);
+    }
+
+    /// A hidden element ends at the end of an element open around it, so text after its
+    /// parent is shown; an inline end tag does not end a hidden block.
+    #[test]
+    fn a_hidden_element_ends_with_its_parent() {
+        assert_eq!(t("<div><span hidden/>secret</div>shown"), "shown");
+        assert_eq!(t("<td><div hidden>secret</td>shown"), "shown");
+        assert_eq!(
+            t("<b><div hidden>secret</b>still hidden</div>shown"),
+            "shown"
+        );
+        assert_eq!(t("<div hidden><div>a</div>b</div>c"), "c");
+        assert_eq!(t("<div hidden><div/>a</div>b</div>c"), "c");
+        // Raw-text elements inside a hidden element do not end it.
+        assert_eq!(t("<div hidden><script>x</script>y</div>z"), "z");
+        assert_eq!(t("<script hidden>x</script>y"), "y");
+    }
+
+    /// Many distinct elements inside a hidden paragraph, then many paragraph-closing
+    /// tags, stay linear.
+    #[test]
+    fn hidden_paragraph_bookkeeping_stays_linear() {
+        let started = std::time::Instant::now();
+        let names: String = (0..20_000).map(|i| format!("<x{i}>")).collect();
+        let html = format!("<p hidden><button>{names}{}", "<div>".repeat(100_000));
+        assert_eq!(t(&html), "");
+        let html = format!("<p hidden>{names}{}", "<div>x".repeat(100_000));
+        assert_eq!(t(&html).len(), 2 * 100_000 - 1);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     /// §4.3.3: script content is dropped; `<script/>` still opens a script element.
