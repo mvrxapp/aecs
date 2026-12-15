@@ -3,7 +3,7 @@
 use base64::Engine as _;
 use serde::Serialize;
 
-use crate::address::{first_mailbox, parse_address_list, Address};
+use crate::address::{first_mailbox_checked, parse_address_list_checked, Address};
 use crate::content::{self, Segment, DEFAULT_FOR_AI_MAX_CHARS};
 use crate::dates::{format_timestamp, normalize_date};
 use crate::hex::sha256_hex;
@@ -210,17 +210,12 @@ pub fn normalize_with(
     options: &NormalizeOptions,
 ) -> Result<NormalizedEmail, NormalizeError> {
     let mut problems = Problems::default();
-    let (section, mut body) = mime::split_header_body(raw);
+    let (section, body) = mime::split_header_body(raw);
     let parsed = mime::parse_headers(section, &mut problems);
     if parsed.truncated {
         return Err(NormalizeError::HeaderSectionTooLarge);
     }
-    let mut headers: Vec<Header> = parsed.headers;
-    if headers.is_empty() && !section.is_empty() {
-        // Nothing that reads as a header: the whole message is body text.
-        body = raw;
-        headers = Vec::new();
-    }
+    let headers: Vec<Header> = parsed.headers;
     let header = |name: &str| first(&headers, name);
 
     let mut warnings: Vec<&'static str> = Vec::new();
@@ -242,10 +237,24 @@ pub fn normalize_with(
         warnings.push("date-unparseable");
     }
 
-    let first_address = |name: &str| header(name).and_then(first_mailbox);
-    let list = |name: &str| header(name).map(parse_address_list).unwrap_or_default();
-    // The first mailbox (§4.2); rule 4 hashes its addr-spec, or "" when there is none.
+    // Display-name encoded words carry `charset-fallback` like any other (§4.2).
+    let mut first_address = |name: &str| {
+        let (address, fallback) = header(name).map(first_mailbox_checked).unwrap_or_default();
+        problems.charset_fallback |= fallback;
+        address
+    };
     let from = first_address("from");
+    let sender = first_address("sender");
+    let mut list = |name: &str| {
+        let (list, fallback) = header(name)
+            .map(parse_address_list_checked)
+            .unwrap_or_default();
+        problems.charset_fallback |= fallback;
+        list
+    };
+    let (reply_to, to, cc, bcc) = (list("reply-to"), list("to"), list("cc"), list("bcc"));
+    // `from` is the first mailbox (§4.2); rule 4 hashes its addr-spec, or "" when there
+    // is none.
     let subject = header("subject").map(|v| {
         let (text, fell_back) = mime::decode_words(v);
         problems.charset_fallback |= fell_back;
@@ -320,11 +329,11 @@ pub fn normalize_with(
     Ok(NormalizedEmail {
         metadata: Metadata {
             from,
-            sender: first_address("sender"),
-            reply_to: list("reply-to"),
-            to: list("to"),
-            cc: list("cc"),
-            bcc: list("bcc"),
+            sender,
+            reply_to,
+            to,
+            cc,
+            bcc,
             subject,
             date,
             timestamp,
@@ -478,7 +487,90 @@ mod tests {
         assert_eq!(encode_raw_full(b"\xff"), ("/w==".to_string(), "base64"));
         assert_eq!(encode_raw_full(b"a\0"), ("YQA=".to_string(), "base64"));
         let v = n("no headers at all, just words");
-        assert_eq!(v["content"]["text"], "no headers at all, just words");
+        assert_eq!(v["content"]["text"], "");
+    }
+
+    fn nb(raw: &[u8]) -> serde_json::Value {
+        let options = NormalizeOptions {
+            processed_at: Some("2026-12-15T00:00:00Z".into()),
+            ..Default::default()
+        };
+        serde_json::to_value(normalize_with(raw, &options).unwrap()).unwrap()
+    }
+
+    /// Review round 3, blocking 7: a `From` display name that is the only fallback.
+    #[test]
+    fn display_name_fallback_reaches_the_warnings() {
+        for from in [
+            "=?x-unknown?Q?=E9?= <a@example.com>",
+            "=?utf-8?Q?=C3?= =?utf-8?Q?=A9?= <a@example.com>",
+        ] {
+            let v = n(&format!("From: {from}\r\nSubject: s\r\n\r\nbody"));
+            assert_eq!(v["metadata"]["from"]["email"], "a@example.com");
+            assert!(
+                warnings(&v).contains(&"charset-fallback".to_string()),
+                "{from}"
+            );
+        }
+        let v = n("To: =?x-unknown?Q?=E9?= <a@example.com>\r\n\r\nbody");
+        assert!(warnings(&v).contains(&"charset-fallback".to_string()));
+        let v = n("From: =?utf-8?Q?caf=C3=A9?= <a@example.com>\r\n\r\nbody");
+        assert!(!warnings(&v).contains(&"charset-fallback".to_string()));
+    }
+
+    /// Review round 3, blocking 3: a byte order mark in an encoded word is removed, so the
+    /// subject (and the rule 4 `threadId`) matches the one without it.
+    #[test]
+    fn encoded_word_byte_order_mark() {
+        let with = n("From: a@example.com\r\nSubject: =?UTF-8?Q?=EF=BB=BFReport?=\r\n\r\nx");
+        let without = n("From: a@example.com\r\nSubject: Report\r\n\r\nx");
+        assert_eq!(with["metadata"]["subject"], "Report");
+        assert_eq!(with["threadId"], without["threadId"]);
+        let v = nb(b"Content-Type: text/plain; charset=utf-8\r\n\r\n\xef\xbb\xbfHello");
+        assert_eq!(v["content"]["text"], "Hello");
+    }
+
+    /// §4.3.2: a multipart with no boundary, or an empty one, is malformed and is an
+    /// attachment, so the message has no text body (review round 3, non-blocking 9).
+    #[test]
+    fn multipart_without_boundary_is_opaque() {
+        for content_type in ["multipart/mixed", "multipart/alternative; boundary=\"\""] {
+            let v = n(&format!("Content-Type: {content_type}\r\n\r\nhello"));
+            assert_eq!(v["content"]["text"], serde_json::Value::Null);
+            let w = warnings(&v);
+            assert!(w.contains(&"malformed-mime".to_string()), "{content_type}");
+            assert!(w.contains(&"opaque-body".to_string()), "{content_type}");
+        }
+        let v = n("Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nhello\r\n");
+        assert_eq!(v["content"]["text"], "hello\n");
+        assert!(warnings(&v).contains(&"malformed-mime".to_string()));
+    }
+
+    /// Part headers follow the message header rules: a non-field line is skipped with
+    /// `malformed-mime` and the part header goes on (review round 3, non-blocking 7).
+    #[test]
+    fn part_headers_skip_non_field_lines() {
+        let v = n("Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nnot a field\r\nContent-Type: text/html\r\n\r\n<p>Hi</p><p hidden>x</p>\r\n--b--\r\n");
+        assert_eq!(v["content"]["text"], "Hi");
+        let w = warnings(&v);
+        assert!(w.contains(&"malformed-mime".to_string()));
+        assert!(w.contains(&"hidden-content".to_string()));
+    }
+
+    /// The subject is trimmed before decoding, so decoded spaces are kept.
+    #[test]
+    fn subject_is_trimmed_before_decoding() {
+        let v = n("Subject:  =?utf-8?Q?_a_?= \r\n\r\nx");
+        assert_eq!(v["metadata"]["subject"], " a ");
+    }
+
+    /// §4.2: a message with no header fields still ends its header section at the first
+    /// empty line, so the body is what follows it (review round 3, non-blocking 8).
+    #[test]
+    fn no_header_fields_keeps_the_body_after_the_empty_line() {
+        let v = n("not a field\r\nnor this\r\n\r\nThe body\r\n");
+        assert_eq!(v["content"]["text"], "The body\n");
+        assert!(warnings(&v).contains(&"malformed-mime".to_string()));
     }
 
     fn warnings(v: &serde_json::Value) -> Vec<String> {

@@ -97,7 +97,8 @@ fn trim_white_space(value: &str) -> &str {
 /// the first closed `<...>`, otherwise the entry with comments removed; either is trimmed
 /// of White_Space. The display name is the text before the `<`, comments and double
 /// quotes removed, decoded, trimmed, or `None` when empty or when there are no brackets.
-fn entry_address(entry: &[(char, Context)]) -> (String, Option<String>) {
+/// The flag is true when decoding the display name needs `charset-fallback`.
+fn entry_address(entry: &[(char, Context)]) -> (String, Option<String>, bool) {
     if let Some(open) = entry
         .iter()
         .position(|&(c, k)| c == '<' && k == Context::Angle)
@@ -117,11 +118,12 @@ fn entry_address(entry: &[(char, Context)]) -> (String, Option<String>) {
                 .filter(|&&(c, k)| k != Context::Comment && c != '"')
                 .map(|&(c, _)| c)
                 .collect();
-            let name = decode_words(trim_white_space(&phrase)).0;
+            let (name, fallback) = decode_words(trim_white_space(&phrase));
             let name = trim_white_space(&name);
             return (
                 trim_white_space(&inner).to_string(),
                 (!name.is_empty()).then(|| name.to_string()),
+                fallback,
             );
         }
     }
@@ -130,7 +132,7 @@ fn entry_address(entry: &[(char, Context)]) -> (String, Option<String>) {
         .filter(|&&(_, k)| k != Context::Comment)
         .map(|&(c, _)| c)
         .collect();
-    (trim_white_space(&bare).to_string(), None)
+    (trim_white_space(&bare).to_string(), None, false)
 }
 
 /// Whether an addr-spec is a mailbox (§4.2): no whitespace or control character, and an
@@ -146,23 +148,44 @@ pub fn is_mailbox(addr_spec: &str) -> bool {
 
 /// The first mailbox in a `From` value (§4.2, §5.5), if any.
 pub fn first_mailbox(value: &str) -> Option<Address> {
+    first_mailbox_checked(value).0
+}
+
+/// [`first_mailbox`], and whether decoding its display name needs `charset-fallback`
+/// (§4.2: display-name encoded words carry the same warning as any other).
+pub fn first_mailbox_checked(value: &str) -> (Option<Address>, bool) {
     address_entries(value)
         .iter()
         .find_map(|entry| mailbox(entry))
+        .map_or((None, false), |(address, fallback)| {
+            (Some(address), fallback)
+        })
 }
 
 /// The mailboxes of an address-list header value, in order. Other entries are skipped.
 pub fn parse_address_list(value: &str) -> Vec<Address> {
-    address_entries(value)
-        .iter()
-        .filter_map(|entry| mailbox(entry))
-        .collect()
+    parse_address_list_checked(value).0
 }
 
-/// The entry as an [`Address`] when its addr-spec is a mailbox.
-fn mailbox(entry: &[(char, Context)]) -> Option<Address> {
-    let (email, name) = entry_address(entry);
-    is_mailbox(&email).then_some(Address { name, email })
+/// [`parse_address_list`], and whether decoding any of their display names needs
+/// `charset-fallback`.
+pub fn parse_address_list_checked(value: &str) -> (Vec<Address>, bool) {
+    let mut fallback = false;
+    let list = address_entries(value)
+        .iter()
+        .filter_map(|entry| mailbox(entry))
+        .map(|(address, fell_back)| {
+            fallback |= fell_back;
+            address
+        })
+        .collect();
+    (list, fallback)
+}
+
+/// The entry as an [`Address`] when its addr-spec is a mailbox, with its fallback flag.
+fn mailbox(entry: &[(char, Context)]) -> Option<(Address, bool)> {
+    let (email, name, fallback) = entry_address(entry);
+    is_mailbox(&email).then_some((Address { name, email }, fallback))
 }
 
 #[cfg(test)]
@@ -337,6 +360,24 @@ mod tests {
             vec![a(Some("x:y;"), "a@example.com")]
         );
         assert!(parse_address_list("").is_empty());
+    }
+
+    /// §4.2: a display name that needs a charset fallback reports it, also when it is the
+    /// only fallback in the message (review round 3, blocking 7).
+    #[test]
+    fn display_name_fallback_is_reported() {
+        for value in [
+            "=?x-unknown?Q?=E9?= <a@example.com>",
+            "=?utf-8?Q?=C3?= =?utf-8?Q?=A9?= <a@example.com>",
+        ] {
+            let (address, fallback) = first_mailbox_checked(value);
+            assert_eq!(address.unwrap().email, "a@example.com");
+            assert!(fallback, "{value}");
+        }
+        assert!(!first_mailbox_checked("=?utf-8?Q?caf=C3=A9?= <a@example.com>").1);
+        assert!(!first_mailbox_checked("a@example.com").1);
+        assert!(parse_address_list_checked("x@example.com, =?koi8-q?Q?=E9?= <a@example.com>").1);
+        assert!(!parse_address_list_checked("x@example.com, A <a@example.com>").1);
     }
 
     #[test]

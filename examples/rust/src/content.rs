@@ -425,9 +425,13 @@ fn is_forbidden_control(c: char) -> bool {
     matches!(u32::from(c), 0x00..=0x08 | 0x0B..=0x1F | 0x7F..=0x9F)
 }
 
-/// Bidirectional controls, U+200B, U+2060 and U+FEFF: removed (SHOULD).
+/// Bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069),
+/// U+200B, U+2060 and U+FEFF: removed (SHOULD).
 fn is_removable_format(c: char) -> bool {
-    matches!(u32::from(c), 0x202A..=0x202E | 0x2066..=0x2069 | 0x200B | 0x2060 | 0xFEFF)
+    matches!(
+        u32::from(c),
+        0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0x200B | 0x2060 | 0xFEFF
+    )
 }
 
 /// The length in chars of an emoji tag sequence starting at `chars[i]`, if one starts
@@ -445,12 +449,13 @@ fn tag_sequence_len(chars: &[char], i: usize) -> Option<usize> {
         .then_some(specs + 2)
 }
 
-/// The invisible-character rule (§4.3.4). Removes every Tag character outside an emoji
-/// tag sequence, C0 controls except tab and LF, DEL, C1 controls, and any variation
-/// selector that directly follows another (MUST); and bidirectional controls, U+200B,
-/// U+2060 and U+FEFF (SHOULD). U+200C and U+200D are kept.
+/// The invisible-character rule (§4.3.4), its steps in order: C0 controls except tab and
+/// LF, DEL and C1 controls are removed first, so that a control inside an emoji tag
+/// sequence does not break it; then every Tag character outside an emoji tag sequence
+/// (MUST) and bidirectional controls, U+200B, U+2060 and U+FEFF (SHOULD); then any
+/// variation selector that directly follows another (MUST). U+200C and U+200D are kept.
 pub fn remove_invisible(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
+    let chars: Vec<char> = text.chars().filter(|&c| !is_forbidden_control(c)).collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < chars.len() {
@@ -461,7 +466,7 @@ pub fn remove_invisible(text: &str) -> String {
         }
         let c = chars[i];
         i += 1;
-        if is_tag(c) || is_forbidden_control(c) || is_removable_format(c) {
+        if is_tag(c) || is_removable_format(c) {
             continue;
         }
         // Judged on the output, so that a selector left adjacent to another by a removal
@@ -844,6 +849,27 @@ mod tests {
         // A sequence without CANCEL TAG is not well formed: its tags go.
         assert_eq!(remove_invisible("\u{1F3F4}\u{E0067}x"), "\u{1F3F4}x");
         assert_eq!(cleaned("Hi\u{E0049}\u{E0047}."), "Hi.");
+    }
+
+    /// §4.3.4: U+061C, U+200E and U+200F are bidirectional controls and go too.
+    #[test]
+    fn bidi_marks_are_removed() {
+        assert_eq!(remove_invisible("x\u{200E}y\u{200F}z\u{061C}!"), "xyz!");
+    }
+
+    /// §4.3.4: controls go first (step 1), so a control inside an emoji tag sequence
+    /// leaves the sequence whole for step 2 (review round 3, blocking 8).
+    #[test]
+    fn controls_are_removed_before_tag_sequences() {
+        let input = "x\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{1B}\u{E006E}\u{E0067}\u{E007F}y";
+        assert_eq!(
+            remove_invisible(input),
+            "x\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}y"
+        );
+        // A bidi control (an optional removal) does not join a sequence: it is removed
+        // with the Tag characters, not before them.
+        let input = "\u{1F3F4}\u{E0067}\u{200E}\u{E0062}\u{E0065}\u{E007F}";
+        assert_eq!(remove_invisible(input), "\u{1F3F4}");
     }
 
     /// §4.3.4: only U+1F3F4, 3 to 6 tag digits or lowercase letters, then U+E007F is kept.
