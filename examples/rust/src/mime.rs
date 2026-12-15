@@ -2,6 +2,8 @@
 //! words, parameters, transfer and charset decoding, and body selection. It never
 //! panics and never fails: problems become warnings.
 
+use std::collections::{HashMap, HashSet};
+
 use base64::alphabet;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::DecodePaddingMode;
@@ -11,16 +13,49 @@ use crate::content::to_lf;
 use crate::html::html_to_text;
 use crate::threading::strip_id;
 
-/// Deepest MIME nesting followed; deeper parts become attachments.
-const MAX_DEPTH: usize = 32;
-/// Most MIME parts read from one message; the rest become one attachment.
-const MAX_PARTS: usize = 4096;
+/// Deepest MIME nesting followed; a deeper multipart becomes one attachment.
+pub const MAX_DEPTH: usize = 32;
+/// Most MIME parts read from one message; the rest are dropped.
+pub const MAX_PARTS: usize = 4096;
+/// Most octets of header fields (field and continuation lines) read from one header
+/// section, the message's or a part's (§4.3.2).
+pub const MAX_HEADER_BYTES: usize = 256 * 1024;
+/// Most header fields read from one header section (§4.3.2).
+pub const MAX_HEADER_FIELDS: usize = 2000;
+
+/// Headers RFC 5322 or MIME allows only once in a message or part header (§4.2).
+pub const SINGLE_INSTANCE: &[&str] = &[
+    "from",
+    "sender",
+    "reply-to",
+    "to",
+    "cc",
+    "bcc",
+    "subject",
+    "date",
+    "message-id",
+    "in-reply-to",
+    "references",
+    "mime-version",
+    "content-type",
+    "content-transfer-encoding",
+    "content-disposition",
+];
+
+/// Whether a single-instance header occurs more than once in `headers` (§4.2).
+pub fn has_duplicate(headers: &[Header]) -> bool {
+    SINGLE_INSTANCE
+        .iter()
+        .any(|name| headers.iter().filter(|h| h.name == *name).count() > 1)
+}
 
 /// Problems found while reading, in the order first seen.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Problems {
     pub charset_fallback: bool,
     pub malformed_mime: bool,
+    pub duplicate_header: bool,
+    pub body_truncated: bool,
     pub hidden_content: bool,
     pub alternative_mismatch: bool,
 }
@@ -81,16 +116,33 @@ fn header_text(bytes: &[u8], problems: &mut Problems) -> String {
     }
 }
 
+/// A parsed header section.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeaderSection {
+    pub headers: Vec<Header>,
+    /// True when reading stopped at [`MAX_HEADER_BYTES`] or [`MAX_HEADER_FIELDS`], so
+    /// `headers` is incomplete.
+    pub truncated: bool,
+}
+
 /// Parse a header section into fields, in order. Folded lines are unfolded. A line that
-/// is neither a field nor a continuation is skipped.
-pub fn parse_headers(section: &[u8], problems: &mut Problems) -> Vec<Header> {
+/// is neither a field nor a continuation is skipped. Reading stops at the header-size
+/// bound, and the section is then marked truncated.
+pub fn parse_headers(section: &[u8], problems: &mut Problems) -> HeaderSection {
     let mut raw: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut octets = 0usize;
+    let mut truncated = false;
     for (_, line) in lines(section) {
         if line.is_empty() {
             continue;
         }
         if matches!(line[0], b' ' | b'\t') {
             if let Some((_, value)) = raw.last_mut() {
+                octets += line.len() + 1;
+                if octets > MAX_HEADER_BYTES {
+                    truncated = true;
+                    break;
+                }
                 value.extend_from_slice(line);
             }
             continue;
@@ -103,15 +155,22 @@ pub fn parse_headers(section: &[u8], problems: &mut Problems) -> Vec<Header> {
         if name_trimmed.is_empty() || name_trimmed.iter().any(|&b| b <= b' ' || b >= 0x7f) {
             continue;
         }
+        octets += line.len() + 1;
+        if octets > MAX_HEADER_BYTES || raw.len() == MAX_HEADER_FIELDS {
+            truncated = true;
+            break;
+        }
         let name = String::from_utf8_lossy(name_trimmed).to_ascii_lowercase();
         raw.push((name, line[colon + 1..].to_vec()));
     }
-    raw.into_iter()
+    let headers = raw
+        .into_iter()
         .map(|(name, value)| Header {
             name,
             value: header_text(&value, problems).trim().to_string(),
         })
-        .collect()
+        .collect();
+    HeaderSection { headers, truncated }
 }
 
 fn trim_bytes(bytes: &[u8]) -> &[u8] {
@@ -265,12 +324,14 @@ pub fn decode_words(input: &str) -> (String, bool) {
     };
 
     while let Some(start) = rest.find("=?") {
-        let parsed = parse_encoded_word(&rest[start..]);
-        let Some((charset, bytes, len)) = parsed else {
-            flush(&mut pending, &mut out, &mut fallback);
-            out.push_str(&rest[..start + 2]);
-            rest = &rest[start + 2..];
-            continue;
+        let (charset, bytes, len) = match parse_encoded_word(&rest[start..]) {
+            Parsed::Word(charset, bytes, len) => (charset, bytes, len),
+            Parsed::Skip(skip) => {
+                flush(&mut pending, &mut out, &mut fallback);
+                out.push_str(&rest[..start + skip]);
+                rest = &rest[start + skip..];
+                continue;
+            }
         };
         let before = &rest[..start];
         let adjacent = pending.is_some() && before.chars().all(char::is_whitespace);
@@ -294,33 +355,70 @@ pub fn decode_words(input: &str) -> (String, bool) {
     (out, fallback)
 }
 
-/// Parse one `=?charset?enc?text?=` at the start of `s`: (charset, octets, length).
-fn parse_encoded_word(s: &str) -> Option<(String, Vec<u8>, usize)> {
-    let body = s.strip_prefix("=?")?;
-    let q1 = body.find('?')?;
-    let charset = body[..q1].split('*').next()?.to_string();
-    let after = &body[q1 + 1..];
-    let q2 = after.find('?')?;
-    let encoding = &after[..q2];
-    let text_start = &after[q2 + 1..];
-    let end = text_start.find("?=")?;
-    let text = &text_start[..end];
-    if charset.is_empty() || text.contains(char::is_whitespace) {
-        return None;
+/// The result of reading one encoded word.
+enum Parsed {
+    /// (charset, octets, length in bytes).
+    Word(String, Vec<u8>, usize),
+    /// Not an encoded word: this many bytes of `s` cannot start one and are literal.
+    Skip(usize),
+}
+
+/// Parse one `=?charset?enc?text?=` at the start of `s`. No part of an encoded word holds
+/// whitespace, so the search for its end stops at the first whitespace, and a failed
+/// search says how far no later word can start either. That keeps a header full of
+/// `=?` linear rather than quadratic.
+fn parse_encoded_word(s: &str) -> Parsed {
+    let not_a_word = Parsed::Skip(2);
+    let Some(body) = s.strip_prefix("=?") else {
+        return not_a_word;
+    };
+    // Every later word needs a `?` after its own `=?`, so with no `?` left none can start.
+    let Some(q1) = body.find('?') else {
+        return Parsed::Skip(s.len());
+    };
+    let charset = body[..q1].split('*').next().unwrap_or("");
+    if charset.is_empty()
+        || charset.contains(char::is_whitespace)
+        || encoding_rs::Encoding::for_label(charset.as_bytes()).is_none()
+    {
+        return not_a_word;
     }
-    encoding_rs::Encoding::for_label(charset.as_bytes())?;
+    let after = &body[q1 + 1..];
+    let Some(q2) = after.find('?') else {
+        return Parsed::Skip(s.len());
+    };
+    let encoding = &after[..q2];
+    if !encoding.eq_ignore_ascii_case("b") && !encoding.eq_ignore_ascii_case("q") {
+        return not_a_word;
+    }
+    let text_start = &after[q2 + 1..];
+    let text_offset = 2 + q1 + 1 + q2 + 1;
+    let mut end = None;
+    for (i, c) in text_start.char_indices() {
+        if c.is_whitespace() {
+            // A later word starting before this whitespace has its text after ours and
+            // would reach the same whitespace without an end: none can start before it.
+            return Parsed::Skip(text_offset + i);
+        }
+        if c == '?' && text_start.as_bytes().get(i + 1) == Some(&b'=') {
+            end = Some(i);
+            break;
+        }
+    }
+    let Some(end) = end else {
+        return Parsed::Skip(s.len());
+    };
+    let text = &text_start[..end];
     let bytes = if encoding.eq_ignore_ascii_case("b") {
         decode_base64(text.as_bytes()).0
-    } else if encoding.eq_ignore_ascii_case("q") {
+    } else {
         let underscores: Vec<u8> = text
             .bytes()
             .map(|b| if b == b'_' { b' ' } else { b })
             .collect();
         decode_quoted_printable(&underscores)
-    } else {
-        return None;
     };
-    Some((charset, bytes, 2 + q1 + 1 + q2 + 1 + end + 2))
+    Parsed::Word(charset.to_string(), bytes, text_offset + end + 2)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -421,6 +519,7 @@ pub fn parse_structured(value: &str, problems: &mut Problems) -> Structured {
         .to_ascii_lowercase();
     let mut simple: Vec<(String, String)> = Vec::new();
     let mut sections: Vec<(String, Vec<Section>)> = Vec::new();
+    let mut section_index: HashMap<String, usize> = HashMap::new();
     for part in &parts[1..] {
         let Some((name, raw)) = part.split_once('=') else {
             continue;
@@ -446,13 +545,18 @@ pub fn parse_structured(value: &str, problems: &mut Problems) -> Structured {
         match index {
             None if !name.contains('*') => simple.push((base, raw)),
             None => {}
-            Some(index) => match sections.iter_mut().find(|(n, _)| *n == base) {
-                Some((_, list)) => list.push((index, extended, raw)),
-                None => sections.push((base, vec![(index, extended, raw)])),
+            // Indexed by name, so that many parameters stay linear.
+            Some(index) => match section_index.get(&base) {
+                Some(&at) => sections[at].1.push((index, extended, raw)),
+                None => {
+                    section_index.insert(base.clone(), sections.len());
+                    sections.push((base, vec![(index, extended, raw)]));
+                }
             },
         }
     }
     let mut params: Vec<(String, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     for (name, mut list) in sections {
         list.sort_by_key(|(index, _, _)| *index);
         let mut charset: Option<String> = None;
@@ -476,10 +580,11 @@ pub fn parse_structured(value: &str, problems: &mut Problems) -> Structured {
         }
         let (text, fell_back) = decode_charset(&bytes, charset.as_deref());
         problems.charset_fallback |= fell_back;
+        seen.insert(name.clone());
         params.push((name, text));
     }
     for (name, raw) in simple {
-        if params.iter().any(|(n, _)| *n == name) {
+        if !seen.insert(name.clone()) {
             continue;
         }
         let (text, fell_back) = decode_words(&raw);
@@ -678,8 +783,10 @@ fn build<'a>(
     problems: &mut Problems,
 ) -> Node<'a> {
     let (section, body) = split_header_body(bytes);
-    let headers = parse_headers(section, problems);
-    build_from(headers, body, default_type, depth, count, problems)
+    let section = parse_headers(section, problems);
+    // A part header cut at the bound loses fields, which is body content dropped.
+    problems.body_truncated |= section.truncated;
+    build_from(section.headers, body, default_type, depth, count, problems)
 }
 
 fn build_from<'a>(
@@ -691,6 +798,7 @@ fn build_from<'a>(
     problems: &mut Problems,
 ) -> Node<'a> {
     *count += 1;
+    problems.duplicate_header |= has_duplicate(&headers);
     let mut content_type = match first(&headers, "content-type") {
         Some(value) => parse_structured(value, problems),
         None => Structured {
@@ -720,7 +828,8 @@ fn build_from<'a>(
         return node;
     }
     if depth >= MAX_DEPTH || *count >= MAX_PARTS {
-        problems.malformed_mime = true;
+        // A limit, not malformed structure: what lies below is not read (§4.3.2).
+        problems.body_truncated = true;
         node.content_type.value = "application/octet-stream".into();
         return node;
     }
@@ -751,7 +860,7 @@ fn build_from<'a>(
     node.multipart = true;
     for part in parts {
         if *count >= MAX_PARTS {
-            problems.malformed_mime = true;
+            problems.body_truncated = true;
             break;
         }
         node.children
@@ -1006,14 +1115,14 @@ mod tests {
     fn body(raw: &[u8]) -> (Body, Problems) {
         let mut problems = Problems::default();
         let (section, rest) = split_header_body(raw);
-        let headers = parse_headers(section, &mut problems);
+        let headers = parse_headers(section, &mut problems).headers;
         (read_body(headers, rest, &mut problems), problems)
     }
 
     #[test]
     fn headers_unfold_and_skip_junk() {
         let mut p = Problems::default();
-        let h = parse_headers(b"Subject: a\r\n b\r\nnot a header\r\nX-Y:  z  \r\n", &mut p);
+        let h = parse_headers(b"Subject: a\r\n b\r\nnot a header\r\nX-Y:  z  \r\n", &mut p).headers;
         assert_eq!(
             h,
             vec![
@@ -1050,6 +1159,93 @@ mod tests {
         );
         assert_eq!(decode_words("=?x-unknown?q?a?=").0, "=?x-unknown?q?a?=");
         assert_eq!(decode_words("=?broken").0, "=?broken");
+        assert_eq!(
+            decode_words("=?utf-8?q?a b?= =?utf-8?q?ok?=").0,
+            "=?utf-8?q?a b?= ok"
+        );
+        assert_eq!(decode_words("=?utf-8?x?a?= z").0, "=?utf-8?x?a?= z");
+    }
+
+    /// Hostile headers full of `=?` or parameters must stay linear, not quadratic.
+    #[test]
+    fn hostile_header_values_stay_linear() {
+        let started = std::time::Instant::now();
+        let words = "=?utf-8?q?c d".repeat(20_000) + "?=";
+        assert_eq!(decode_words(&words).0, words);
+        let words = "=?utf-8?q?c".repeat(20_000);
+        assert_eq!(decode_words(&words).0, words);
+        let mut p = Problems::default();
+        let params: String = (0..20_000).map(|i| format!("; p{i}*=x; q{i}=y")).collect();
+        let s = parse_structured(&format!("text/plain{params}"), &mut p);
+        assert_eq!(s.params.len(), 40_000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    }
+
+    /// §4.3.2: the header-size bound applies to every header section.
+    #[test]
+    fn header_sections_are_bounded() {
+        let mut p = Problems::default();
+        let many: String = (0..=MAX_HEADER_FIELDS)
+            .map(|i| format!("X-{i}: v\r\n"))
+            .collect();
+        let section = parse_headers(many.as_bytes(), &mut p);
+        assert!(section.truncated);
+        assert_eq!(section.headers.len(), MAX_HEADER_FIELDS);
+        let big = format!("Subject: {}\r\n", "x".repeat(MAX_HEADER_BYTES));
+        assert!(parse_headers(big.as_bytes(), &mut p).truncated);
+        let folded = format!("Subject: a\r\n{}", " b\r\n".repeat(MAX_HEADER_BYTES / 2));
+        assert!(parse_headers(folded.as_bytes(), &mut p).truncated);
+        let fine = format!("Subject: {}\r\n", "x".repeat(MAX_HEADER_BYTES - 100));
+        assert!(!parse_headers(fine.as_bytes(), &mut p).truncated);
+        // A part header over the bound drops fields: body-truncated, not a failure.
+        let raw = format!(
+            "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n{many}\r\nhi\r\n--b--\r\n"
+        );
+        let (b, p) = body(raw.as_bytes());
+        assert_eq!(b.text.as_deref(), Some("hi"));
+        assert!(p.body_truncated && !p.malformed_mime);
+    }
+
+    /// §4.2: a duplicated single-instance header in a MIME part header is flagged too.
+    #[test]
+    fn duplicate_part_headers() {
+        let raw = b"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\nContent-Type: text/html\r\n\r\n<b>hi</b>\r\n--b--\r\n";
+        let (b, p) = body(raw);
+        assert_eq!(b.text.as_deref(), Some("<b>hi</b>"));
+        assert!(p.duplicate_header);
+        let raw = b"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Disposition: inline\r\nContent-Disposition: attachment\r\n\r\nhi\r\n--b--\r\n";
+        let (b, p) = body(raw);
+        assert_eq!(b.text.as_deref(), Some("hi"));
+        assert!(p.duplicate_header);
+        let (_, p) = body(b"Content-Type: text/plain\r\nX-A: 1\r\nX-A: 2\r\n\r\nhi");
+        assert!(!p.duplicate_header);
+    }
+
+    /// §4.3.2: a depth or part limit is body-truncated; malformed-mime is for structure.
+    #[test]
+    fn limits_are_body_truncated() {
+        let mut deep = Vec::new();
+        for i in 0..(MAX_DEPTH + 5) {
+            deep.extend_from_slice(
+                format!("Content-Type: multipart/mixed; boundary=q{i}\r\n\r\n--q{i}\r\n")
+                    .as_bytes(),
+            );
+        }
+        deep.extend_from_slice(b"Content-Type: text/plain\r\n\r\nleaf\r\n");
+        for i in (0..(MAX_DEPTH + 5)).rev() {
+            deep.extend_from_slice(format!("--q{i}--\r\n").as_bytes());
+        }
+        let (_, p) = body(&deep);
+        assert!(p.body_truncated);
+        assert!(!p.malformed_mime);
+        let mut wide = b"Content-Type: multipart/mixed; boundary=w\r\n\r\n".to_vec();
+        for _ in 0..(MAX_PARTS + 10) {
+            wide.extend_from_slice(b"--w\r\n\r\nx\r\n");
+        }
+        wide.extend_from_slice(b"--w--\r\n");
+        let (_, p) = body(&wide);
+        assert!(p.body_truncated);
+        assert!(!p.malformed_mime);
     }
 
     #[test]

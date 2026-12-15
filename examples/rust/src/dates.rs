@@ -112,6 +112,15 @@ impl<'a> Cursor<'a> {
             .fold(0i64, |acc, b| acc * 10 + i64::from(b - b'0'));
         Some((value, len))
     }
+    /// One or more ASCII digits, skipped without a value, so that a fraction of any
+    /// length cannot overflow.
+    fn skip_digits(&mut self) -> Option<usize> {
+        let start = self.pos;
+        while self.peek().is_some_and(|b| b.is_ascii_digit()) {
+            self.pos += 1;
+        }
+        (self.pos > start).then_some(self.pos - start)
+    }
     fn letters(&mut self) -> &'a [u8] {
         let start = self.pos;
         while self.peek().is_some_and(|b| b.is_ascii_alphabetic()) {
@@ -224,7 +233,8 @@ fn parse_iso(s: &[u8]) -> Option<ParsedDate> {
     }
     let (mut second, _) = c.digits(2, 2)?;
     if c.eat(b'.') {
-        c.digits(1, usize::MAX)?;
+        // The fraction is discarded toward negative infinity, so its value is not needed.
+        c.skip_digits()?;
     }
     let offset = match c.peek()? {
         b'Z' => {
@@ -424,6 +434,14 @@ mod tests {
             "2026-06-29T10:00:00Z"
         );
         assert_eq!(d("2026-06-29T10:00:60Z").unwrap().0, "2026-06-29T10:00:59Z");
+        // §6.1: a fraction of any length is discarded. Twenty digits once overflowed i64.
+        assert_eq!(
+            d("2026-06-29T10:00:00.12345678901234567890Z").unwrap().0,
+            "2026-06-29T10:00:00Z"
+        );
+        let long = format!("2026-06-29T10:00:00.{}+08:00", "9".repeat(10_000));
+        assert_eq!(d(&long).unwrap().0, "2026-06-29T02:00:00Z");
+        assert_eq!(d("2026-06-29T10:00:00.Z"), None);
         assert_eq!(d("2026-06-29T18:00+08:00"), None);
         assert_eq!(d("2026-06-29T18:00:00+0800"), None);
         assert_eq!(d("2026-06-29T18:00:00+24:00"), None);

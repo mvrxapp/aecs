@@ -4,20 +4,12 @@
 
 use std::io::{BufRead, BufWriter, Write};
 
-use aecs_example::{content, dates, normalize, threading};
+use aecs_example::{address, content, dates, normalize, threading};
 use base64::Engine as _;
 use serde_json::{json, Value};
 
 fn text(request: &Value, key: &str) -> Option<String> {
     request.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
-/// The addr-spec in a `from` value: inside angle brackets when present.
-fn addr_spec(from: &str) -> &str {
-    match (from.rfind('<'), from.rfind('>')) {
-        (Some(start), Some(end)) if end > start => from[start + 1..end].trim(),
-        _ => from.trim(),
-    }
 }
 
 fn handle(request: &Value) -> Value {
@@ -36,14 +28,17 @@ fn handle(request: &Value) -> Value {
                 .unwrap_or_default();
             let message_id = text(request, "messageId");
             let in_reply_to = text(request, "inReplyTo");
-            let from = text(request, "from");
+            // Rule 4 hashes the first mailbox's addr-spec, "" when there is none (§4.2, §5.5).
+            let from_email = text(request, "from")
+                .and_then(|from| address::first_mailbox(&from))
+                .map(|mailbox| mailbox.email);
             let subject = text(request, "subject");
             let (date, _) = dates::normalize_date(text(request, "date").as_deref());
             let (thread_id, source) = threading::thread_id(&threading::ThreadInput {
                 message_id: message_id.as_deref(),
                 in_reply_to: in_reply_to.as_deref(),
                 references: &references,
-                from_email: from.as_deref().map(addr_spec),
+                from_email: from_email.as_deref(),
                 subject: subject.as_deref(),
                 date: date.as_deref(),
             });
@@ -61,9 +56,12 @@ fn handle(request: &Value) -> Value {
                 return json!({ "error": "rawBase64 is required" });
             };
             match base64::engine::general_purpose::STANDARD.decode(encoded.trim()) {
-                Ok(raw) => match serde_json::to_value(normalize(&raw)) {
-                    Ok(email) => json!({ "email": email }),
-                    Err(error) => json!({ "error": error.to_string() }),
+                // A normalize failure (an over-large header section) is an error line,
+                // as DRIVER.md asks of a driver that fails on a request.
+                Ok(raw) => match normalize(&raw).map(serde_json::to_value) {
+                    Ok(Ok(email)) => json!({ "email": email }),
+                    Ok(Err(error)) => json!({ "error": error.to_string() }),
+                    Err(error) => json!({ "error": format!("normalize failed: {error}") }),
                 },
                 Err(error) => json!({ "error": format!("rawBase64 is not base64: {error}") }),
             }

@@ -6,8 +6,9 @@
 use aecs_example::content::{self, MIN_FOR_AI_MAX_CHARS};
 use aecs_example::dates::parse_date;
 use aecs_example::html::html_to_text;
+use aecs_example::mime::{MAX_HEADER_BYTES, MAX_HEADER_FIELDS};
 use aecs_example::threading::{synthetic_message_id, valid_message_id, ThreadIdSource};
-use aecs_example::{normalize_with, NormalizeOptions, NormalizedEmail};
+use aecs_example::{normalize_with, NormalizeError, NormalizeOptions, NormalizedEmail};
 use base64::Engine as _;
 
 /// xorshift64*: deterministic, no dependency.
@@ -118,19 +119,44 @@ fn mutate(rng: &mut Rng, input: &[u8]) -> Vec<u8> {
     out
 }
 
-fn check(raw: &[u8], limit: usize) -> NormalizedEmail {
-    let options = NormalizeOptions {
+fn options(limit: usize) -> NormalizeOptions {
+    NormalizeOptions {
         for_ai_max_chars: limit,
         processed_at: Some("2026-06-29T00:00:00Z".to_string()),
         ..Default::default()
+    }
+}
+
+/// `normalize` must fail, and only because the message header section is over the
+/// header-size bound (§4.3.2): never derive identifiers from a truncated section.
+fn check_rejected(raw: &[u8]) {
+    assert_eq!(
+        normalize_with(raw, &options(2000)).map(|e| e.message_id),
+        Err(NormalizeError::HeaderSectionTooLarge)
+    );
+}
+
+/// Normalise `raw` and check the invariants. `None` when it was rejected for an
+/// over-large header section, which only a section near the bound can cause.
+fn try_check(raw: &[u8], limit: usize) -> Option<NormalizedEmail> {
+    let options = options(limit);
+    let email = match normalize_with(raw, &options) {
+        Ok(email) => email,
+        Err(error) => {
+            assert_eq!(error, NormalizeError::HeaderSectionTooLarge);
+            let (section, _) = aecs_example::mime::split_header_body(raw);
+            assert!(section.len() > MAX_HEADER_BYTES || section.len() > 2 * MAX_HEADER_FIELDS);
+            assert_eq!(normalize_with(raw, &options).err(), Some(error));
+            return None;
+        }
     };
-    let email = normalize_with(raw, &options);
     let json = serde_json::to_value(&email).expect("serialises");
     assert!(!email.message_id.is_empty() && !email.thread_id.is_empty());
     assert_eq!(email.processing.spec_version, "1.2");
 
     // Deterministic: a second run over the same octets gives the same object.
-    let again = serde_json::to_value(normalize_with(raw, &options)).expect("serialises");
+    let again = serde_json::to_value(normalize_with(raw, &options).expect("normalises"))
+        .expect("serialises");
     assert_eq!(json, again, "output differs between runs");
 
     // Identity (§4.1.1, §5.1, §5.3): a valid ID, or the synthetic one with its warning.
@@ -214,7 +240,12 @@ fn check(raw: &[u8], limit: usize) -> NormalizedEmail {
         assert!(!attachment.content_type.is_empty());
     }
     assert!(json["processing"]["warnings"].is_array());
-    email
+    Some(email)
+}
+
+/// Normalise `raw`, which is within the header-size bound, and check the invariants.
+fn check(raw: &[u8], limit: usize) -> NormalizedEmail {
+    try_check(raw, limit).expect("the header section is within the bound")
 }
 
 /// Charset labels a part or encoded word may carry: known, unknown, empty and hostile.
@@ -307,7 +338,7 @@ fn header_block(rng: &mut Rng, eol: &[u8]) -> Vec<u8> {
         }
     }
     for _ in 0..rng.below(4) {
-        lines.push(rng.pick(HOSTILE_HEADERS));
+        lines.push(*rng.pick::<&[u8]>(HOSTILE_HEADERS));
     }
     for i in (1..lines.len()).rev() {
         let j = rng.below(i + 1);
@@ -353,7 +384,7 @@ fn leaf(rng: &mut Rng, eol: &[u8], huge: bool) -> Vec<u8> {
             out.extend_from_slice(eol);
         }
     }
-    let body: &[u8] = rng.pick(&[
+    let body: &[u8] = rng.pick::<&[u8]>(&[
         &b"Yes, Thursday works.\r\n\r\nOn Mon, Alex wrote:\r\n> Can you?"[..],
         b"<html><body><p>Hi<div><div><div><blockquote>q</blockquote></body>",
         b"SGVsbG8gd29ybGQ=\r\n!!!not base64===",
@@ -436,21 +467,38 @@ fn deep_nesting_and_huge_input_never_panic() {
         assert!(raw.len() > 1_000_000);
         check(&raw, 2000);
     }
-    // One enormous header.
+    // One enormous header: over the header-size bound, so normalize fails (§4.3.2).
     let mut raw = b"Subject: ".to_vec();
     raw.extend(std::iter::repeat_n(b'x', 500_000));
     raw.extend_from_slice(b"\r\n\r\nbody\r\n");
-    check(&raw, 2000);
-    // Thousands of headers, most of them duplicates.
+    check_rejected(&raw);
+    // Thousands of headers, most of them duplicates: over the field bound.
     let mut raw = Vec::new();
     for i in 0..5000 {
         raw.extend_from_slice(format!("X-H{i}: v\r\nTo: a{i}@example.com\r\n").as_bytes());
     }
     raw.extend_from_slice(b"\r\nbody");
-    check(&raw, 2000);
-    // A long folded References with nested, unclosed comments.
+    check_rejected(&raw);
+    // A long folded References with nested, unclosed comments: over the octet bound.
     let mut raw = b"References: <r0@example.com>".to_vec();
     for i in 0..20000 {
+        raw.extend_from_slice(format!("\r\n (c{i} <r{i}@example.com>").as_bytes());
+    }
+    raw.extend_from_slice(b"\r\n\r\nbody");
+    check_rejected(&raw);
+    // The same shapes just inside the bounds are read.
+    let mut raw = Vec::new();
+    for i in 0..(MAX_HEADER_FIELDS / 2) {
+        raw.extend_from_slice(format!("X-H{i}: v\r\nTo: a{i}@example.com\r\n").as_bytes());
+    }
+    raw.extend_from_slice(b"\r\nbody");
+    let email = check(&raw, 2000);
+    assert!(email
+        .processing
+        .warnings
+        .contains(&"duplicate-header".to_string()));
+    let mut raw = b"References: <r0@example.com>".to_vec();
+    for i in 0..5000 {
         raw.extend_from_slice(format!("\r\n (c{i} <r{i}@example.com>").as_bytes());
     }
     raw.extend_from_slice(b"\r\n\r\nbody");
@@ -463,7 +511,7 @@ fn random_bytes_never_panic() {
     for _ in 0..iterations(1500) {
         let len = rng.below(600);
         let raw: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
-        check(&raw, 64 + rng.below(400));
+        try_check(&raw, 64 + rng.below(400));
     }
 }
 
@@ -473,7 +521,7 @@ fn mutated_messages_keep_their_invariants() {
     for _ in 0..iterations(3000) {
         let seed = rng.pick(SEEDS).as_bytes();
         let raw = mutate(&mut rng, seed);
-        check(&raw, 64 + rng.below(400));
+        try_check(&raw, 64 + rng.below(400));
     }
 }
 
