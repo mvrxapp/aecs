@@ -1,0 +1,19 @@
+{
+  "description": "Each references element is a whole raw References header value: the driver extracts every Message-ID from it in order, so a value holding two IDs in angle brackets yields both, and the first is the thread ID even when In-Reply-To is present.",
+  "specSection": "AECS-1 §5 rule 1, §5.2",
+  "input": {
+    "messageId": "<r3@example.com>",
+    "inReplyTo": "<p@example.net>",
+    "references": [
+      "<a@example.com> <c@example.org>"
+    ],
+    "from": "sam@example.com",
+    "subject": "Re: Update",
+    "date": "2026-06-29T14:32:00Z"
+  },
+  "expected": {
+    "threadId": "a@example.com",
+    "metadataDate": "2026-06-29T14:32:00Z",
+    "metadataTimestamp": 1782743520
+  }
+}

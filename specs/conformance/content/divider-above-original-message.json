@@ -1,0 +1,18 @@
+{
+  "description": "A divider line directly above an -----Original Message----- separator belongs to the history, like one above a header block, and MAY be removed with it.",
+  "specSection": "AECS-1 §4.3.1",
+  "input": {
+    "text": "Thanks, that works for me.\n\n________________________________\n-----Original Message-----\nFrom: Alice Example <alice@example.com>\nSent: Monday, 29 June 2026 09:00\nSubject: Room booking\n\nCan we move to room 4?"
+  },
+  "expected": {
+    "nonEmpty": true,
+    "mustContain": [
+      "Thanks, that works for me."
+    ],
+    "mustNotContain": [
+      "________________________________",
+      "-----Original Message-----",
+      "Can we move to room 4?"
+    ]
+  }
+}

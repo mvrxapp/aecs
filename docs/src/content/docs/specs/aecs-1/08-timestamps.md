@@ -6,13 +6,13 @@ title: "6. Timestamps"
 - All instants in `NormalizedEmail` MUST be UTC.
 - `metadata.date`, `metadata.receivedAt`, `processing.processedAt` and `security.verifiedAt` MUST have the form `YYYY-MM-DDTHH:MM:SSZ`, with the `Z` suffix and no fractional seconds.
 - `metadata.timestamp` MUST be the integer Unix epoch second of `metadata.date`. It can be negative.
-- If `Date` is absent or unparseable, `metadata.date` and `metadata.timestamp` MUST be `null`. A producer MUST NOT substitute a receipt time, processing time or any other guess. When the header was present but unparseable, it SHOULD add `date-unparseable` to `processing.warnings`.
+- If `Date` is absent or unparseable, `metadata.date` and `metadata.timestamp` MUST be `null`. A producer MUST NOT substitute a receipt time, processing time or any other guess. When the header was present but unparseable, it MUST add `date-unparseable` to `processing.warnings`.
 
 ### 6.1 `Date` Header Parsing
 
 Producers MUST parse `Date` as RFC 5322 §3.3 `date-time`, including the obsolete forms of §4.3, with these rules, so that every implementation produces the same result:
 
-- Comments and folding whitespace are ignored.
+- Comments and folding whitespace are ignored. After unfolding ([§4.2](/aecs/specs/aecs-1/06-field-definitions/#42-metadata)), folding whitespace is space (U+0020) and tab (U+0009) only. The value is not otherwise trimmed before it is parsed, so any other character outside the grammar, U+00A0 included, makes it unparseable.
 - Digits are ASCII. Hour, minute and second have two digits. A year has two, three or four digits; a longer year is unparseable. A numeric zone has hours 00 to 23 and minutes 00 to 59; any other numeric zone is unparseable.
 - The day-of-week, if present, is ignored and MUST NOT cause a failure, even when it is wrong.
 - Two-digit years 00 to 49 are 2000 to 2049, and 50 to 99 are 1950 to 1999. Three-digit years have 1900 added.

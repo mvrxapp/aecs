@@ -1,0 +1,18 @@
+{
+  "description": "A U+00A0 is not a token character, so an unquoted charset value that holds one makes the Content-Type malformed: the body is opaque.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS11bnF1b3RlZC1ub24tYXNjaWlAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9wqB3aW5kb3dzLTEyNTENCg0Kz/Do4uXyDQo="
+  },
+  "expected": {
+    "messageId": "content-type-unquoted-non-ascii@example.com",
+    "threadId": "content-type-unquoted-non-ascii@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS11bnF1b3RlZC1ub24tYXNjaWlAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9wqB3aW5kb3dzLTEyNTENCg0Kz/Do4uXyDQo=",
+    "warningsInclude": [
+      "malformed-mime",
+      "opaque-body"
+    ]
+  }
+}

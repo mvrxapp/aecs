@@ -1,0 +1,22 @@
+{
+  "description": "Big5 decodes through the WHATWG big5 index, which includes HKSCS: 8740 is U+43F0.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNoYXJzZXQtYmlnNS1oa3Njc0BleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1CaWc1DQoNCkGHQFoNCg=="
+  },
+  "expected": {
+    "messageId": "charset-big5-hkscs@example.com",
+    "threadId": "charset-big5-hkscs@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNoYXJzZXQtYmlnNS1oa3Njc0BleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1CaWc1DQoNCkGHQFoNCg==",
+    "textMustContain": [
+      "A䏰Z"
+    ],
+    "textMustNotContain": [],
+    "warningsInclude": [],
+    "warningsExclude": [
+      "charset-fallback"
+    ]
+  }
+}

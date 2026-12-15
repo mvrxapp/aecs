@@ -1,0 +1,22 @@
+{
+  "description": "GBK decodes with the gb18030 decoder: A3A0 is U+3000 and A6D9 is U+FE10.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNoYXJzZXQtZ2JrLWluZGV4QGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PUdCSw0KDQpBo6Cm2VoNCg=="
+  },
+  "expected": {
+    "messageId": "charset-gbk-index@example.com",
+    "threadId": "charset-gbk-index@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNoYXJzZXQtZ2JrLWluZGV4QGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PUdCSw0KDQpBo6Cm2VoNCg==",
+    "textMustContain": [
+      "A　︐Z"
+    ],
+    "textMustNotContain": [],
+    "warningsInclude": [],
+    "warningsExclude": [
+      "charset-fallback"
+    ]
+  }
+}
