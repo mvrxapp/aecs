@@ -1,66 +1,56 @@
 /**
- * Text rendering of an HTML body (AECS-1 §4.3.3). A small tokenizer and an element stack,
- * linear in the input: never a regular expression over the whole document.
+ * Text rendering of an HTML body (AECS-1 §4.3.3).
  *
- * Content of head, title, style, script and template, comments, elements with the hidden
- * attribute and elements hidden by inline style (display:none, visibility:hidden,
- * font-size:0, opacity:0) is left out. `hidden` reports whether visible-looking text was
- * dropped because it was hidden, so the caller can add `hidden-content`; `truncated` reports
- * that rendering stopped at MAX_HTML_DEPTH, so the caller can add `body-truncated`.
+ * The document is parsed with parse5, a WHATWG HTML parser, with scripting disabled, so every
+ * piece of text belongs to the element a browser would put it in: raw text elements, implied
+ * end tags, table scope boundaries, foster parenting and the adoption agency algorithm are the
+ * parser's, not a hand-written approximation. The tree is then walked once, iteratively.
+ *
+ * Content of head, title, style, script and template and comments is left out without a
+ * warning. Hidden content is left out too: elements with the hidden attribute or an inline
+ * style of display:none or visibility:hidden (and, as the specification recommends,
+ * font-size:0 and opacity:0), the content of datalist, iframe, noembed, noframes, rp, audio,
+ * canvas, object and video, a dialog without open and a details without open apart from its
+ * first summary child. `hidden` reports that hidden text other than White_Space was dropped,
+ * so the caller can add `hidden-content`.
+ *
+ * Bounds: the parser's work per tag grows with the depth of open elements and with the
+ * attributes of the tag, so parsing stops when more than MAX_HTML_DEPTH elements are open or a
+ * tag has more than MAX_HTML_ATTRIBUTES attributes. What was parsed before that point is
+ * rendered and `truncated` is set, so the caller can add `body-truncated`. Work is linear in
+ * the input times those bounds.
  */
+import { type DefaultTreeAdapterMap, type DefaultTreeAdapterTypes, Parser, type TreeAdapter, defaultTreeAdapter } from "parse5";
 
-/**
- * Deepest element nesting tracked. Rendering stops at an element nested deeper: the rest of
- * the document is left out and the result is marked truncated (a limit, not hidden content).
- */
+type P5Node = DefaultTreeAdapterTypes.Node;
+type P5Element = DefaultTreeAdapterTypes.Element;
+type P5Document = DefaultTreeAdapterTypes.Document;
+
+/** Most elements open at once. Past it, parsing stops and the rest is left out (a body limit). */
 export const MAX_HTML_DEPTH = 512;
+/** Most attributes on one tag. Past it, parsing stops and the rest is left out (a body limit). */
+export const MAX_HTML_ATTRIBUTES = 256;
 
-const SKIP = new Set(["head", "title", "style", "script", "template"]);
-const RAW_TEXT = new Set(["script", "style", "title", "textarea", "xmp", "noembed", "noframes", "iframe"]);
-/** Raw-text elements a browser does not display: treated as hidden content. */
-const NOT_DISPLAYED = new Set(["noembed", "noframes", "iframe"]);
-const VOID = new Set([
-  "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
-]);
+/** Content that is never text: left out with no warning. */
+const EXCLUDED = new Set(["head", "title", "style", "script", "template"]);
+/** Elements whose content a browser never renders: their text is hidden content. */
+const UNRENDERED = new Set(["datalist", "noembed", "noframes", "rp", "iframe", "object", "canvas", "video", "audio"]);
 const BLOCK = new Set([
   "address", "article", "aside", "blockquote", "caption", "center", "dd", "details", "dialog", "div", "dl", "dt",
   "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li",
   "main", "nav", "ol", "p", "pre", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
 ]);
 const PARAGRAPH = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol", "dl", "pre"]);
-const HEAD_CONTENT = new Set(["title", "style", "script", "meta", "link", "base", "noscript", "template"]);
-const IMPLICIT_CLOSE: Record<string, [Set<string>, Set<string>]> = {
-  li: [new Set(["li"]), new Set(["ul", "ol"])],
-  dt: [new Set(["dt", "dd"]), new Set(["dl"])],
-  dd: [new Set(["dt", "dd"]), new Set(["dl"])],
-  tr: [new Set(["tr", "td", "th"]), new Set(["table"])],
-  td: [new Set(["td", "th"]), new Set(["tr", "table"])],
-  th: [new Set(["td", "th"]), new Set(["tr", "table"])],
-  option: [new Set(["option"]), new Set(["select"])],
-};
-type Attributes = Array<[string, string]>;
-
-interface Open {
-  tag: string;
-  hides: boolean;
-  rendered: boolean;
-}
+const NOT_WHITE_SPACE = /[^\p{White_Space}]/u;
 
 class Renderer {
-  private stack: Open[] = [];
-  private open = new Map<string, number>();
-  private hiddenDepth = 0;
   hiddenText = false;
-  /** Rendering stopped at MAX_HTML_DEPTH. */
-  truncated = false;
   private lines: string[] = [];
   private current: string[] = [];
   private quoteDepth = 0;
   private pre = 0;
   private anchors: Array<[string, string[]]> = [];
-  private overflow = false;
 
-  // --- output ---
   private line(parts: string[]): string {
     const joined = parts.join("");
     return this.pre ? joined.trimEnd() : joined.trim();
@@ -98,69 +88,22 @@ class Renderer {
     this.current.push(text);
   }
 
-  // --- tree ---
-  private closeTo(index: number): void {
-    while (this.stack.length > index) {
-      const { tag, hides, rendered } = this.stack.pop()!;
-      this.open.set(tag, (this.open.get(tag) ?? 1) - 1);
-      if (hides) this.hiddenDepth -= 1;
-      if (rendered) this.endEffects(tag);
-    }
-  }
-
-  /** Topmost open element in `closes` above any in `bounds`, or -1. */
-  private find(closes: Set<string>, bounds: Set<string>): number {
-    let any = false;
-    for (const name of closes) if (this.open.get(name)) any = true;
-    if (!any) return -1;
-    for (let i = this.stack.length - 1; i >= 0; i--) {
-      const name = this.stack[i]!.tag;
-      if (closes.has(name)) return i;
-      if (bounds.has(name)) return -1;
-    }
-    return -1;
-  }
-
-  private implicitClose(tag: string): void {
-    if (this.open.get("head") && (tag === "body" || !HEAD_CONTENT.has(tag))) {
-      this.closeTo(this.find(new Set(["head"]), new Set()));
-    }
-    const rule = IMPLICIT_CLOSE[tag];
-    if (rule) {
-      const index = this.find(rule[0], rule[1]);
-      if (index >= 0) {
-        this.closeTo(index);
-        return;
-      }
-    }
-    if (BLOCK.has(tag)) {
-      const index = this.find(new Set(["p"]), BLOCK);
-      if (index >= 0) this.closeTo(index);
-    }
-  }
-
-  private startEffects(tag: string, attrs: Attributes): void {
+  start(tag: string, element: P5Element): void {
+    if (tag === "br") return this.flushBreak();
+    if (tag === "hr") return this.flush(true);
     if (tag === "blockquote") {
       this.flush(true);
       this.quoteDepth += 1;
     } else if (BLOCK.has(tag)) this.flush(PARAGRAPH.has(tag));
     if (tag === "pre") this.pre += 1;
-    if (tag === "a") {
-      const href = attrs.find(([name]) => name === "href")?.[1] ?? "";
-      this.anchors.push([href.trim(), []]);
-    }
+    if (tag === "a") this.anchors.push([trimAscii(attribute(element, "href") ?? ""), []]);
   }
 
-  private endEffects(tag: string): void {
+  end(tag: string): void {
     if (tag === "a" && this.anchors.length) {
       const [href, parts] = this.anchors.pop()!;
       const visible = parts.join("").replace(/[ \t\n\r\f\v]+/g, " ").trim();
-      if (
-        visible &&
-        /^https?:\/\//i.test(href) &&
-        trimTrailingSlashes(visible) !== trimTrailingSlashes(href) &&
-        !this.hiddenDepth
-      ) {
+      if (visible && /^https?:\/\//i.test(href) && trimTrailingSlashes(visible) !== trimTrailingSlashes(href)) {
         this.write(` <${href}>`);
       }
     }
@@ -172,42 +115,7 @@ class Renderer {
     if (tag === "pre" && this.pre) this.pre -= 1;
   }
 
-  startTag(tag: string, attrs: Attributes): void {
-    if (this.overflow) return;
-    this.implicitClose(tag);
-    const hides = SKIP.has(tag) || NOT_DISPLAYED.has(tag) || isHidden(attrs);
-    if (VOID.has(tag)) {
-      if (this.hiddenDepth || hides) return;
-      if (tag === "br") this.flushBreak();
-      else if (tag === "hr") this.flush(true);
-      return;
-    }
-    if (this.stack.length >= MAX_HTML_DEPTH) {
-      // Too deep to track: nothing after this point is rendered. That is a body limit.
-      this.overflow = true;
-      this.truncated = true;
-      return;
-    }
-    if (hides) this.hiddenDepth += 1;
-    const rendered = !this.hiddenDepth;
-    this.stack.push({ tag, hides, rendered });
-    this.open.set(tag, (this.open.get(tag) ?? 0) + 1);
-    if (rendered) this.startEffects(tag, attrs);
-  }
-
-  endTag(tag: string): void {
-    if (this.overflow) return;
-    if (this.open.get(tag)) this.closeTo(this.find(new Set([tag]), new Set()));
-  }
-
   data(text: string): void {
-    if (this.overflow) return;
-    if (this.hiddenDepth) {
-      let inSkip = false;
-      for (const name of SKIP) if (this.open.get(name)) inSkip = true;
-      if (text.trim() && !inSkip) this.hiddenText = true;
-      return;
-    }
     if (this.pre) {
       text.replace(/\r\n?/g, "\n").split("\n").forEach((piece, index) => {
         if (index) this.flushBreak();
@@ -221,7 +129,6 @@ class Renderer {
   }
 
   finish(): string {
-    this.closeTo(0);
     this.flush();
     const out: string[] = [];
     for (const raw of this.lines) {
@@ -234,24 +141,129 @@ class Renderer {
   }
 }
 
-function isHidden(attrs: Attributes): boolean {
-  return attrs.some(([name, value]) => name === "hidden" || (name === "style" && hiddenByStyle(value)));
+/** The value of an element's attribute (the first of that name, as the parser keeps it), or null. */
+function attribute(element: P5Element, name: string): string | null {
+  for (const attr of element.attrs) if (attr.name === name) return attr.value;
+  return null;
+}
+
+/** Thrown from the parser's hooks when a bound is reached. */
+class HtmlLimit extends Error {}
+
+/** Parse a document; past a bound, the tree built so far and `truncated`. */
+function parseDocument(html: string): { document: P5Document; truncated: boolean } {
+  let open = 0;
+  const treeAdapter: TreeAdapter<DefaultTreeAdapterMap> = {
+    ...defaultTreeAdapter,
+    // Every push onto and every removal from the stack of open elements calls one of these.
+    onItemPush() {
+      open += 1;
+      if (open > MAX_HTML_DEPTH) throw new HtmlLimit();
+    },
+    onItemPop() {
+      open -= 1;
+    },
+  };
+  const parser = new Parser<DefaultTreeAdapterMap>({ treeAdapter, scriptingEnabled: false });
+  // parse5 checks each new attribute against the tag's earlier ones, so one tag costs the
+  // square of its attribute count. parse5 is pinned to an exact version; this wraps the
+  // tokenizer step that adds an attribute to the tag.
+  const tokenizer = parser.tokenizer as unknown as {
+    _leaveAttrName(): void;
+    currentToken: { attrs: unknown[] } | null;
+  };
+  const leaveAttrName = tokenizer._leaveAttrName;
+  tokenizer._leaveAttrName = function (this: typeof tokenizer) {
+    if ((this.currentToken?.attrs.length ?? 0) >= MAX_HTML_ATTRIBUTES) throw new HtmlLimit();
+    leaveAttrName.call(this);
+  };
+  try {
+    parser.tokenizer.write(html, true);
+  } catch (error) {
+    if (!(error instanceof HtmlLimit)) throw error;
+    return { document: parser.document, truncated: true };
+  }
+  return { document: parser.document, truncated: false };
+}
+
+interface Frame {
+  node: P5Node;
+  /** Text inside is left out without a warning. */
+  excluded: boolean;
+  /** Text inside is hidden content. */
+  hidden: boolean;
+  /** Set for the exit visit of a rendered element: its tag. */
+  exit?: string;
 }
 
 /**
- * True when an inline style hides its element (AECS-1 §4.3.3). CSS comments are removed first
- * (`/*` to the next `*\/`, or to the end), so `/**\/display:none` and `display:none/* x *\/`
- * match. The rest is split into declarations on `;`, each at its first `:`; the name and the
- * value are trimmed of ASCII whitespace, and a trailing `!important` is removed from the value.
- * A scan and plain comparisons, so linear in the attribute.
+ * Render HTML as text. Returns the text, whether hidden content was dropped and whether
+ * parsing stopped at a bound. Never throws for string input.
+ */
+export function renderHtml(html: string): { text: string; hidden: boolean; truncated: boolean } {
+  const { document, truncated } = parseDocument(html);
+  const renderer = new Renderer();
+  const pending: Frame[] = [{ node: document, excluded: false, hidden: false }];
+  while (pending.length) {
+    const frame = pending.pop()!;
+    const { node } = frame;
+    if (frame.exit !== undefined) {
+      renderer.end(frame.exit);
+      continue;
+    }
+    if (node.nodeName === "#text") {
+      if (frame.excluded) continue;
+      const text = (node as DefaultTreeAdapterTypes.TextNode).value;
+      if (!frame.hidden) renderer.data(text);
+      else if (NOT_WHITE_SPACE.test(text)) renderer.hiddenText = true;
+      continue;
+    }
+    if (!("childNodes" in node)) continue; // a comment or a doctype
+    const excluded = frame.excluded || ("tagName" in node && EXCLUDED.has(node.tagName));
+    let hidden = frame.hidden;
+    let firstSummary: P5Node | null | undefined;
+    if ("tagName" in node) {
+      const tag = node.tagName;
+      if (
+        attribute(node, "hidden") !== null ||
+        hiddenByStyle(attribute(node, "style") ?? "") ||
+        UNRENDERED.has(tag) ||
+        (tag === "dialog" && attribute(node, "open") === null)
+      ) {
+        hidden = true;
+      }
+      if (tag === "details" && attribute(node, "open") === null) {
+        // Everything but the first summary child is hidden.
+        firstSummary = node.childNodes.find((child) => "tagName" in child && child.tagName === "summary") ?? null;
+      }
+      if (!excluded && !hidden) {
+        renderer.start(tag, node);
+        pending.push({ node, excluded, hidden, exit: tag });
+      }
+      if (tag === "template") continue; // its content is a separate fragment, and excluded
+    }
+    for (let i = node.childNodes.length - 1; i >= 0; i--) {
+      const child = node.childNodes[i]!;
+      pending.push({ node: child, excluded, hidden: hidden || (firstSummary !== undefined && child !== firstSummary) });
+    }
+  }
+  return { text: renderer.finish(), hidden: renderer.hiddenText, truncated };
+}
+
+/**
+ * True when an inline style (character references already decoded) hides its element
+ * (AECS-1 §4.3.3). CSS comments are removed first (`/*` to the next `*\/`, or to the end); the
+ * rest is split into declarations on `;`, each at its first `:`; CSS escapes are decoded in the
+ * name and the value; both are trimmed of ASCII whitespace; a trailing `!important` (optional
+ * ASCII whitespace after `!`, any ASCII case) is removed from the value, which is trimmed
+ * again; names and values are compared ASCII case-insensitively. Scans only: linear.
  */
 export function hiddenByStyle(style: string): boolean {
   for (const declaration of stripCssComments(style).split(";")) {
     const colon = declaration.indexOf(":");
     if (colon < 0) continue;
-    const name = trimAscii(declaration.slice(0, colon)).toLowerCase();
-    let value = trimAscii(declaration.slice(colon + 1)).toLowerCase();
-    if (value.endsWith("!important")) value = trimAscii(value.slice(0, -"!important".length));
+    const name = asciiLower(trimAscii(decodeCssEscapes(declaration.slice(0, colon))));
+    const value = asciiLower(trimAscii(withoutImportant(trimAscii(decodeCssEscapes(declaration.slice(colon + 1))))));
     if (name === "display" && value === "none") return true;
     if (name === "visibility" && value === "hidden") return true;
     if (name === "font-size" && FONT_SIZE_ZERO.test(value)) return true;
@@ -263,6 +275,51 @@ export function hiddenByStyle(style: string): boolean {
 /** Zero with any unit (SHOULD). Anchored, no nested quantifiers: linear. */
 const FONT_SIZE_ZERO = /^0(?:\.0+)?[a-z%]*$/;
 const OPACITY_ZERO = /^0(?:\.0+)?%?$/;
+const HEX_DIGIT = /^[0-9A-Fa-f]$/;
+
+/** `value` without a trailing `!important`: "!", optional ASCII whitespace, "important" in any ASCII case. */
+function withoutImportant(value: string): string {
+  const word = "important";
+  if (value.length < word.length + 1 || asciiLower(value.slice(-word.length)) !== word) return value;
+  let bang = value.length - word.length;
+  while (bang > 0 && isAsciiWhitespace(value[bang - 1])) bang--;
+  return bang > 0 && value[bang - 1] === "!" ? value.slice(0, bang - 1) : value;
+}
+
+/**
+ * Decode CSS escapes: `\` and one to six hex digits is that code point (U+FFFD for zero, a
+ * surrogate or above U+10FFFF), and one whitespace character after the digits is consumed
+ * (CR LF counts as one); `\` and any other character is that character. A `\` before a line
+ * break (LF, CR or FF) or at the end is kept as written.
+ */
+export function decodeCssEscapes(value: string): string {
+  if (!value.includes("\\")) return value;
+  let out = "";
+  let i = 0;
+  const n = value.length;
+  while (i < n) {
+    const ch = value[i]!;
+    const next = value[i + 1];
+    if (ch !== "\\" || next === undefined || next === "\n" || next === "\r" || next === "\f") {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < n && j - i - 1 < 6 && HEX_DIGIT.test(value[j]!)) j++;
+    if (j === i + 1) {
+      out += next;
+      i += 2;
+      continue;
+    }
+    const code = Number.parseInt(value.slice(i + 1, j), 16);
+    out += code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? "�" : String.fromCodePoint(code);
+    if (value.startsWith("\r\n", j)) j += 2;
+    else if (j < n && (value[j] === " " || isAsciiWhitespace(value[j]))) j += 1;
+    i = j;
+  }
+  return out;
+}
 
 /** Remove CSS comments; an unterminated comment runs to the end. */
 export function stripCssComments(style: string): string {
@@ -278,13 +335,21 @@ export function stripCssComments(style: string): string {
   }
 }
 
+/** ASCII-lowercase: other characters are left as they are. */
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]+/g, (upper) => upper.toLowerCase());
+}
+
+function isAsciiWhitespace(ch: string | undefined): boolean {
+  return ch === " " || ch === "\t" || ch === "\n" || ch === "\f" || ch === "\r";
+}
+
 /** Trim ASCII whitespace (tab, LF, FF, CR, space) from both ends. */
 function trimAscii(value: string): string {
-  const blank = (ch: string | undefined) => ch === " " || ch === "\t" || ch === "\n" || ch === "\f" || ch === "\r";
   let from = 0;
   let to = value.length;
-  while (from < to && blank(value[from])) from++;
-  while (to > from && blank(value[to - 1])) to--;
+  while (from < to && isAsciiWhitespace(value[from])) from++;
+  while (to > from && isAsciiWhitespace(value[to - 1])) to--;
   return value.slice(from, to);
 }
 
@@ -293,142 +358,4 @@ function trimTrailingSlashes(value: string): string {
   let end = value.length;
   while (end > 0 && value[end - 1] === "/") end--;
   return value.slice(0, end);
-}
-
-const NAME_CHAR = /[^\s/>]/;
-
-/**
- * Render HTML as text. Returns the text, whether hidden content was dropped and whether
- * rendering stopped at MAX_HTML_DEPTH. Never throws.
- */
-export function renderHtml(html: string): { text: string; hidden: boolean; truncated: boolean } {
-  const renderer = new Renderer();
-  const length = html.length;
-  let i = 0;
-  let textStart = 0;
-  const flushText = (end: number) => {
-    if (end > textStart) renderer.data(decodeHtmlEntities(html.slice(textStart, end)));
-  };
-  while (i < length) {
-    const lt = html.indexOf("<", i);
-    if (lt < 0) break;
-    const next = html[lt + 1] ?? "";
-    if (html.startsWith("<!--", lt)) {
-      flushText(lt);
-      // As in browsers, "<!-->" and "<!--->" are complete (empty) comments; otherwise the
-      // comment runs to the next "-->", or to the end of the document when there is none.
-      if (html.startsWith("<!-->", lt)) i = lt + 5;
-      else if (html.startsWith("<!--->", lt)) i = lt + 6;
-      else {
-        const close = html.indexOf("-->", lt + 4);
-        i = close < 0 ? length : close + 3;
-      }
-      textStart = i;
-      continue;
-    }
-    if (next === "!" || next === "?") {
-      flushText(lt);
-      const close = html.indexOf(">", lt + 2);
-      i = textStart = close < 0 ? length : close + 1;
-      continue;
-    }
-    const isEnd = next === "/";
-    const nameStart = isEnd ? lt + 2 : lt + 1;
-    if (!/[A-Za-z]/.test(html[nameStart] ?? "")) {
-      i = lt + 1; // a lone "<" is text
-      continue;
-    }
-    flushText(lt);
-    let j = nameStart;
-    while (j < length && NAME_CHAR.test(html[j]!)) j++;
-    const tag = html.slice(nameStart, j).toLowerCase();
-    // As in HTML parsing, a self-closing flag on a non-void element is ignored.
-    const { attrs, end } = readAttributes(html, j);
-    i = textStart = end;
-    if (isEnd) {
-      renderer.endTag(tag);
-      continue;
-    }
-    renderer.startTag(tag, attrs);
-    if (RAW_TEXT.has(tag)) {
-      const close = findClosingTag(html, tag, i);
-      const content = html.slice(i, close < 0 ? length : close);
-      renderer.data(tag === "title" || tag === "textarea" ? decodeHtmlEntities(content) : content);
-      i = textStart = close < 0 ? length : close;
-    }
-  }
-  flushText(length);
-  return { text: renderer.finish(), hidden: renderer.hiddenText, truncated: renderer.truncated };
-}
-
-function findClosingTag(html: string, tag: string, from: number): number {
-  const lower = `</${tag}`;
-  let at = from;
-  for (;;) {
-    const found = html.indexOf("</", at);
-    if (found < 0) return -1;
-    if (html.slice(found, found + lower.length).toLowerCase() === lower && !NAME_CHAR.test(html[found + lower.length] ?? ">")) {
-      return found;
-    }
-    at = found + 2;
-  }
-}
-
-/** Read attributes from position `i` (just after the tag name) to the closing `>`. */
-function readAttributes(html: string, i: number): { attrs: Attributes; end: number } {
-  const attrs: Attributes = [];
-  const length = html.length;
-  while (i < length) {
-    const ch = html[i]!;
-    if (ch === ">") return { attrs, end: i + 1 };
-    if (ch === "/" || /\s/.test(ch)) {
-      i++;
-      continue;
-    }
-    let j = i;
-    while (j < length && !/[\s/>=]/.test(html[j]!)) j++;
-    const name = html.slice(i, Math.max(j, i + 1)).toLowerCase();
-    i = Math.max(j, i + 1);
-    while (i < length && /\s/.test(html[i]!)) i++;
-    let value = "";
-    if (html[i] === "=") {
-      i++;
-      while (i < length && /\s/.test(html[i]!)) i++;
-      const quote = html[i];
-      if (quote === '"' || quote === "'") {
-        const close = html.indexOf(quote, i + 1);
-        value = html.slice(i + 1, close < 0 ? length : close);
-        i = close < 0 ? length : close + 1;
-      } else {
-        let k = i;
-        while (k < length && !/[\s>]/.test(html[k]!)) k++;
-        value = html.slice(i, k);
-        i = k;
-      }
-    }
-    if (attrs.length < 256) attrs.push([name, decodeHtmlEntities(value)]);
-  }
-  return { attrs, end: length };
-}
-
-const ENTITIES: Record<string, string> = {
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ensp: " ", emsp: " ", thinsp: " ",
-  zwnj: "‌", zwj: "‍", shy: "­", copy: "©", reg: "®", trade: "™", hellip: "…", mdash: "—",
-  ndash: "–", lsquo: "‘", rsquo: "’", sbquo: "‚", ldquo: "“", rdquo: "”", bdquo: "„", bull: "•", middot: "·",
-  euro: "€", pound: "£", yen: "¥", cent: "¢", sect: "§", para: "¶", deg: "°", plusmn: "±", times: "×",
-  divide: "÷", laquo: "«", raquo: "»", lsaquo: "‹", rsaquo: "›", iexcl: "¡", iquest: "¿", dagger: "†",
-  Dagger: "‡", permil: "‰", prime: "′", Prime: "″", frac12: "½", frac14: "¼", frac34: "¾", micro: "µ",
-  larr: "←", rarr: "→", uarr: "↑", darr: "↓", harr: "↔", check: "✓", hearts: "♥", star: "☆",
-};
-
-export function decodeHtmlEntities(text: string): string {
-  if (!text.includes("&")) return text;
-  return text.replace(/&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});?/g, (match, body: string) => {
-    if (body[0] === "#") {
-      const code = body[1] === "x" || body[1] === "X" ? Number.parseInt(body.slice(2), 16) : Number(body.slice(1));
-      if (!Number.isFinite(code) || code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "�";
-      return String.fromCodePoint(code);
-    }
-    return ENTITIES[body] ?? ENTITIES[body.toLowerCase()] ?? match;
-  });
 }

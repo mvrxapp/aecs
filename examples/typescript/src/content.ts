@@ -60,18 +60,25 @@ function tagSequenceLength(cps: number[], i: number): number {
 }
 
 /**
- * The invisible-character rule (AECS-1 §4.3.4). Removes every Unicode Tag character outside an
- * emoji tag sequence (U+1F3F4, 3 to 6 of U+E0030-U+E0039 or U+E0061-U+E007A, U+E007F, kept
- * whole); C0 controls except tab and LF, DEL and C1 controls; every variation selector that
- * directly follows another, so at most one follows a base character; and, as the rule
- * recommends, bidirectional controls, U+200B, U+2060 and U+FEFF. U+200C (ZWNJ) and U+200D
- * (ZWJ) are kept because scripts and emoji need them.
+ * The invisible-character rule (AECS-1 §4.3.4), its steps in order, each on the result of the
+ * one before:
  *
- * "Follows" is judged on the output, so a selector stays after its base only once even when a
- * removed character sat between two selectors.
+ * 1. C0 controls except tab and LF, DEL and C1 controls are removed.
+ * 2. Every Unicode Tag character outside an emoji tag sequence (U+1F3F4, 3 to 6 of
+ *    U+E0030-U+E0039 or U+E0061-U+E007A, U+E007F, kept whole) is removed; as the rule
+ *    recommends, so are bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E,
+ *    U+2066 to U+2069), U+200B, U+2060 and U+FEFF.
+ * 3. Every variation selector that directly follows another is removed, so at most one follows
+ *    a base character. "Follows" is judged on the output of step 2.
+ *
+ * U+200C (ZWNJ) and U+200D (ZWJ) are kept because scripts and emoji need them.
  */
 export function removeInvisibleCharacters(value: string): string {
-  const cps = Array.from(value, (ch) => ch.codePointAt(0)!);
+  const cps: number[] = [];
+  for (const ch of value) {
+    const cp = ch.codePointAt(0)!;
+    if (!isControl(cp)) cps.push(cp);
+  }
   let out = "";
   let lastWasSelector = false;
   for (let i = 0; i < cps.length; i++) {
@@ -83,7 +90,7 @@ export function removeInvisibleCharacters(value: string): string {
       lastWasSelector = false;
       continue;
     }
-    if (isTag(cp) || isControl(cp) || SHOULD_REMOVE.has(cp)) continue;
+    if (isTag(cp) || SHOULD_REMOVE.has(cp)) continue;
     const selector = isVariationSelector(cp);
     if (selector && lastWasSelector) continue;
     lastWasSelector = selector;

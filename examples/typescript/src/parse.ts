@@ -349,13 +349,13 @@ function isForward(cleaned: CleanResult): boolean {
 // --- headers ------------------------------------------------------------------------------
 
 /**
- * An unstructured header value with encoded words decoded, trimmed with the White_Space set.
- * Decoded text is kept as it is: a CR or LF from an encoded word stays in the value and never
- * starts a header (AECS-1 §4.2, §5.5).
+ * An unstructured header value trimmed with the White_Space set, then with encoded words
+ * decoded. The decoded text is not trimmed again, and a CR or LF from an encoded word stays in
+ * the value and never starts a header (AECS-1 §4.2, §5.5).
  */
 function decodedHeader(value: string | null, warnings: Warnings): string | null {
   if (value === null) return null;
-  return trimWhiteSpace(decodeEncodedWords(trimWhiteSpace(value), warnings));
+  return decodeEncodedWords(trimWhiteSpace(value), warnings);
 }
 
 /**

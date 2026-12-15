@@ -154,10 +154,13 @@ test("§4.2: each encoded word is decoded on its own; an invalid one stays liter
     ["=?utf-8?Q?a?= =?utf-8?Q?b?=", "ab", false],
     ["x =?utf-8?Q?=ZZ?= =?utf-8?Q?ok?=", "x =?utf-8?Q?=ZZ?= ok", false],
     ["=?utf-8*en?Q?a?=", "a", false],
-    // Python int(pair, 16): a sign and one digit, or any Unicode decimal digit.
-    ["=?utf-8?Q?=+4?=", "\u0004", false],
+    // Only two of 0-9, A-F and a-f: no sign, no other decimal digits.
+    ["=?utf-8?Q?=+4?=", "=?utf-8?Q?=+4?=", false],
+    ["=?utf-8?Q?=+F?=", "=?utf-8?Q?=+F?=", false],
     ["=?utf-8?Q?=-1?=", "=?utf-8?Q?=-1?=", false],
-    ["=?utf-8?Q?=٣٣?=", "3", false],
+    ["=?utf-8?Q?=٣٣?=", "=?utf-8?Q?=٣٣?=", false],
+    ["=?utf-8?Q?=٤١?=", "=?utf-8?Q?=٤١?=", false],
+    ["=?utf-8?Q?=4a=4A?=", "JJ", false],
     // An unknown charset is no charset: UTF-8, else windows-1252, with charset-fallback.
     ["=?x-unknown?Q?caf=C3=A9?=", "café", true],
     ["=?x-unknown?Q?caf=E9?=", "café", true],

@@ -205,7 +205,8 @@ function fromParts(
 ): { date: string | null; timestamp: number | null } {
   // AECS-1 §6.1: seconds of 60 are 59, in both the RFC 5322 and the ISO 8601 form.
   if (second === 60) second = 59;
-  if (year < 1 || year > 9999 || hour > 23 || minute > 59 || second > 59) return NULL_DATE;
+  if (year < 1 || year > 9999 || month < 1 || month > 12) return NULL_DATE;
+  if (hour > 23 || minute > 59 || second > 59) return NULL_DATE;
   if (day < 1 || day > daysInMonth(year, month)) return NULL_DATE;
   const timestamp =
     daysFromCivil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second - offsetMinutes * 60;

@@ -483,10 +483,11 @@ test("§4.2: a duplicated single-instance header in a MIME part header adds dupl
 });
 
 test("§4.3.2: MIME depth and part limits add body-truncated, malformed structure adds malformed-mime", async () => {
+  // No boundary is a prefix of another: a delimiter line only has to start with its boundary.
   let deep = "From: a@example.com\r\n";
-  for (let i = 0; i < MAX_MIME_DEPTH + 5; i++) deep += `Content-Type: multipart/mixed; boundary="b${i}"\r\n\r\n--b${i}\r\n`;
+  for (let i = 0; i < MAX_MIME_DEPTH + 5; i++) deep += `Content-Type: multipart/mixed; boundary="b${i}x"\r\n\r\n--b${i}x\r\n`;
   deep += "Content-Type: text/plain\r\n\r\nleaf\r\n";
-  for (let i = MAX_MIME_DEPTH + 4; i >= 0; i--) deep += `--b${i}--\r\n`;
+  for (let i = MAX_MIME_DEPTH + 4; i >= 0; i--) deep += `--b${i}x--\r\n`;
   const nested = await parse(deep);
   assert.ok(nested.processing.warnings.includes("body-truncated"));
   assert.ok(!nested.processing.warnings.includes("malformed-mime"), "well-formed nesting is not malformed");

@@ -8,7 +8,7 @@
  * and adds `body-truncated`; malformed structure (missing boundaries) adds `malformed-mime`.
  * Neither throws. Work is linear in the input size times MAX_MIME_DEPTH.
  */
-import { type Decoded, decodeBytes, decodeUtf8OrWindows1252 } from "./charsets.js";
+import { type Decoded, decodeBytes } from "./charsets.js";
 import { trimWhiteSpace } from "./threading.js";
 
 /** Deepest multipart nesting that is parsed; deeper content becomes one opaque attachment. */
@@ -67,7 +67,7 @@ export function checkDuplicateHeaders(headers: HeaderField[], warnings: Warnings
 export interface HeaderField {
   /** Lowercased field name. */
   name: string;
-  /** Unfolded value, decoded from UTF-8 (or windows-1252 when the octets are not UTF-8). */
+  /** Unfolded value, decoded as UTF-8 (or windows-1252 when the octets are not UTF-8), blanks trimmed. */
   value: string;
 }
 
@@ -127,6 +127,14 @@ function append(target: number[], bytes: Uint8Array): void {
 /**
  * Split a header block from its body. Returns the fields and where the body starts.
  *
+ * AECS-1 §4.2, for the message header section and every MIME part header alike: a line that
+ * starts with a space or tab continues the previous field; any other line that holds a colon
+ * starts a field (a whitespace-led first line included); any other line is skipped and adds
+ * `malformed-mime`, ending neither the field before it nor the header section. The section
+ * ends at the first empty line or at `end`. A field's name is the octets before its first
+ * colon, blanks trimmed; its value is the octets after it, unfolded, decoded as a text leaf
+ * with no charset (byte order mark rule included).
+ *
  * With `top`, the block is the message's own header section, and a block past
  * MAX_HEADER_BYTES or MAX_HEADER_FIELDS throws HeaderLimitError. Otherwise (a MIME part
  * header) the fields past the limit are ignored and `body-truncated` is added.
@@ -152,32 +160,17 @@ export function parseHeaderBlock(
       bodyStart = next;
       break;
     }
-    if (lineStart === 0 && isMboxSeparator(bytes, lineStart, lineEnd)) continue;
+    // The bound covers every octet of the section, skipped and continuation lines included,
+    // so no single field (a long References, say) is ever cut short.
+    if (!limited && lineEnd - start > MAX_HEADER_BYTES) limit("header-bytes");
     const first = bytes[lineStart]!;
     const continuation = (first === 0x20 || first === 0x09) && raw.length > 0;
-    if (!continuation) {
-      if (top) {
-        // AECS-1 §4.2: in the message header section, a line holding a colon starts a field
-        // (a whitespace-led first line included), and any other line is skipped: it does not
-        // end the header section.
-        if (bytes.subarray(lineStart, lineEnd).indexOf(0x3a) < 0) {
-          warnings.add("malformed-mime");
-          if (!limited && lineEnd - start > MAX_HEADER_BYTES) limit("header-bytes");
-          continue;
-        }
-      } else if (!isFieldLine(bytes, lineStart, lineEnd)) {
-        // In a MIME part header, a line that is neither a field nor a continuation ends the
-        // header block, so a part that lacks its blank line keeps its text as the body.
-        warnings.add("malformed-mime");
-        bodyStart = lineStart;
-        break;
-      }
-    }
-    // The bound covers every octet of the section, continuation lines included, so no single
-    // field (a long References, say) is ever cut short.
-    if (!limited && lineEnd - start > MAX_HEADER_BYTES) limit("header-bytes");
     if (continuation) {
       if (!limited) raw[raw.length - 1]!.push([lineStart, lineEnd]);
+      continue;
+    }
+    if (bytes.subarray(lineStart, lineEnd).indexOf(0x3a) < 0) {
+      warnings.add("malformed-mime");
       continue;
     }
     if (!limited && raw.length >= MAX_HEADER_FIELDS) limit("header-fields");
@@ -189,16 +182,25 @@ export function parseHeaderBlock(
   }
   const headers: HeaderField[] = [];
   for (const segments of raw) {
-    const decoded = decodeUtf8OrWindows1252(join(bytes, segments));
+    const field = join(bytes, segments);
+    const colon = field.indexOf(0x3a);
+    const decoded = decodeBytes(field.subarray(colon + 1), null);
     if (decoded.fallback) warnings.add("charset-fallback");
-    const colon = decoded.text.indexOf(":");
     headers.push({
-      name: trimBlanks(decoded.text.slice(0, colon)).toLowerCase(),
+      // The name's octets read one to one as code points, as the reference checker reads them.
+      name: trimBlanks(latin1(field.subarray(0, colon))).toLowerCase(),
       // Only the blanks around the value: a bare CR or other character stays (AECS-1 §4.2).
-      value: trimBlanks(decoded.text.slice(colon + 1)),
+      value: trimBlanks(decoded.text),
     });
   }
   return { headers, bodyStart };
+}
+
+/** Octets as the code points of the same values. */
+function latin1(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 0x2000) out += String.fromCharCode(...bytes.subarray(i, i + 0x2000));
+  return out;
 }
 
 /** The octets of `segments` of `bytes`, concatenated. */
@@ -222,21 +224,6 @@ function trimBlanks(value: string): string {
   while (from < to && (value[from] === " " || value[from] === "\t")) from++;
   while (to > from && (value[to - 1] === " " || value[to - 1] === "\t")) to--;
   return value.slice(from, to);
-}
-
-/** An mbox "From " separator line at the very start of a message (not a header field). */
-function isMboxSeparator(bytes: Uint8Array, start: number, end: number): boolean {
-  return end - start > 5 && bytes[start] === 0x46 && bytes[start + 1] === 0x72 && bytes[start + 2] === 0x6f &&
-    bytes[start + 3] === 0x6d && bytes[start + 4] === 0x20;
-}
-
-/** A field line: one or more printable non-colon ASCII characters, optional WSP, then a colon. */
-function isFieldLine(bytes: Uint8Array, start: number, end: number): boolean {
-  let i = start;
-  while (i < end && bytes[i]! > 0x20 && bytes[i]! < 0x7f && bytes[i] !== 0x3a) i++;
-  if (i === start) return false;
-  while (i < end && (bytes[i] === 0x20 || bytes[i] === 0x09)) i++;
-  return i < end && bytes[i] === 0x3a;
 }
 
 export function firstHeader(headers: HeaderField[], name: string): string | null {
@@ -353,9 +340,10 @@ const ENCODED_WORD = new RegExp(`=\\?([^?${PY_SPACE}]+)\\?([BbQq])\\?([^?${PY_SP
  * Each encoded word is decoded on its own, never joined with its neighbour first, so two
  * halves of one UTF-8 sequence in adjacent words each decode to U+FFFD. Whitespace between
  * two adjacent decoded words is dropped. A word that cannot be decoded (a Q word with an
- * escape that is not two hex digits or with a non-ASCII character, a B word that is not
- * canonical base64) stays literal, as does the whitespace before it. A charset is resolved as
- * for a text leaf; an unknown one is treated as no charset and adds `charset-fallback`.
+ * escape that is not two ASCII hex digits or with a non-ASCII character, a B word that is not
+ * canonical base64) stays literal, as does the whitespace before it. The charset (non-empty)
+ * is resolved and the octets decoded as for a text leaf, byte order mark rule included; an
+ * unknown one is ignored and adds `charset-fallback`.
  */
 export function decodeEncodedWords(value: string, warnings?: Warnings): string {
   if (!value.includes("=?")) return value;
@@ -387,24 +375,21 @@ function decodeEncodedWord(charset: string, encoding: string, payload: string): 
 }
 
 /**
- * A Q-encoded payload, or null when it stays literal: an `=` not followed by two characters
- * that form an octet, or a character outside ASCII. Read by code point, as the reference
- * checker reads it.
+ * A Q-encoded payload, or null when it stays literal: an `=` not followed by two of `0-9`,
+ * `A-F` and `a-f`, or a character outside ASCII (AECS-1 §4.2).
  */
 function decodeQWord(text: string): Uint8Array | null {
-  const chars = Array.from(text);
   const out: number[] = [];
-  for (let i = 0; i < chars.length; ) {
-    const ch = chars[i]!;
-    if (ch === "=") {
-      if (i + 2 >= chars.length) return null;
-      const value = hexPair(chars[i + 1]!, chars[i + 2]!);
-      if (value === null) return null;
-      out.push(value);
+  for (let i = 0; i < text.length; ) {
+    const code = text.charCodeAt(i);
+    if (code === 0x3d) {
+      const high = hexValue(text.charCodeAt(i + 1));
+      const low = hexValue(text.charCodeAt(i + 2));
+      if (high < 0 || low < 0) return null;
+      out.push(high * 16 + low);
       i += 3;
       continue;
     }
-    const code = ch.codePointAt(0)!;
     if (code === 0x5f) out.push(0x20);
     else if (code < 0x80) out.push(code);
     else return null;
@@ -413,35 +398,12 @@ function decodeQWord(text: string): Uint8Array | null {
   return Uint8Array.from(out);
 }
 
-/**
- * The octet a two-character escape stands for, read as the reference checker reads it
- * (Python `int(pair, 16)`, then an octet from 0 to 255): two hex digits, or a sign and one
- * hex digit. A hex digit is 0-9, a-f, A-F or any other Unicode decimal digit. Otherwise null.
- */
-function hexPair(first: string, second: string): number | null {
-  if (first === "+" || first === "-") {
-    const digit = hexDigit(second);
-    if (digit === null) return null;
-    return first === "-" && digit !== 0 ? null : digit;
-  }
-  const high = hexDigit(first);
-  const low = hexDigit(second);
-  return high === null || low === null ? null : high * 16 + low;
-}
-
-const DECIMAL_DIGIT = /^\p{Nd}$/u;
-
-function hexDigit(ch: string): number | null {
-  const code = ch.codePointAt(0)!;
+/** The value of an ASCII hexadecimal digit's code, or -1 (NaN, past the end, included). */
+function hexValue(code: number): number {
   if (code >= 0x30 && code <= 0x39) return code - 0x30;
   if (code >= 0x41 && code <= 0x46) return code - 0x37;
   if (code >= 0x61 && code <= 0x66) return code - 0x57;
-  if (code < 0x80 || !DECIMAL_DIGIT.test(ch)) return null;
-  // Unicode encodes each set of decimal digits as ten consecutive code points from zero, so
-  // a digit's value is its distance from the start of its run, modulo ten.
-  let zero = code;
-  while (zero > 0 && DECIMAL_DIGIT.test(String.fromCodePoint(zero - 1))) zero--;
-  return (code - zero) % 10;
+  return -1;
 }
 
 const BASE64_ALPHABET = /^[A-Za-z0-9+/]*$/;
@@ -620,7 +582,11 @@ function parsePart(
   return part;
 }
 
-/** Body-part ranges between `--boundary` delimiter lines; preamble and epilogue dropped. */
+/**
+ * Body-part ranges between `--boundary` delimiter lines; preamble and epilogue dropped. The
+ * line break before a delimiter belongs to it. With no close delimiter the last part runs to
+ * `end` and `malformed-mime` is added.
+ */
 function splitMultipart(
   bytes: Uint8Array,
   start: number,
@@ -651,17 +617,15 @@ function splitMultipart(
   return ranges;
 }
 
+/**
+ * A delimiter line starts with `--` and the boundary; it is the close delimiter when `--`
+ * follows (RFC 2046, as the reference checker reads it: whatever follows is ignored).
+ */
 function delimiter(bytes: Uint8Array, start: number, end: number, boundary: Uint8Array): "open" | "close" | null {
   if (end - start < boundary.length + 2 || bytes[start] !== 0x2d || bytes[start + 1] !== 0x2d) return null;
   for (let i = 0; i < boundary.length; i++) if (bytes[start + 2 + i] !== boundary[i]) return null;
-  let i = start + 2 + boundary.length;
-  let kind: "open" | "close" = "open";
-  if (bytes[i] === 0x2d && bytes[i + 1] === 0x2d) {
-    kind = "close";
-    i += 2;
-  }
-  for (; i < end; i++) if (bytes[i] !== 0x20 && bytes[i] !== 0x09) return null;
-  return kind;
+  const after = start + 2 + boundary.length;
+  return after + 1 < end && bytes[after] === 0x2d && bytes[after + 1] === 0x2d ? "close" : "open";
 }
 
 // --- body selection (AECS-1 §4.3.2) ------------------------------------------------------

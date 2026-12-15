@@ -26,10 +26,10 @@ test("AECS-1 §4.3.1 content-preservation fixtures hold for clean and forAI", as
     for (const field of ["clean", "forAI"]) {
       const value = email.content[field];
       if (fixture.expected.nonEmpty) assert.ok(value && value.trim(), `${name}: ${field} is empty`);
-      for (const snippet of fixture.expected.mustContain) {
+      for (const snippet of fixture.expected.mustContain ?? []) {
         assert.ok(value.includes(snippet), `${name}: ${field} lost ${JSON.stringify(snippet)}\n${value}`);
       }
-      for (const snippet of fixture.expected.mustNotContain) {
+      for (const snippet of fixture.expected.mustNotContain ?? []) {
         assert.ok(!value.includes(snippet), `${name}: ${field} kept ${JSON.stringify(snippet)}\n${value}`);
       }
     }

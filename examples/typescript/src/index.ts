@@ -6,7 +6,7 @@ export * from "./thread.js";
 export * from "./threading.js";
 export * from "./types.js";
 export * from "./wrappers.js";
-export { MAX_HTML_DEPTH, renderHtml } from "./html.js";
+export { MAX_HTML_ATTRIBUTES, MAX_HTML_DEPTH, renderHtml } from "./html.js";
 export {
   HeaderLimitError,
   MAX_HEADER_BYTES,
