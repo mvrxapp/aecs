@@ -4,7 +4,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readdir, readFile } from "node:fs/promises";
-import { createInterface } from "node:readline";
 
 const FIXTURES = new URL("../specs/conformance/", import.meta.url);
 const separator = process.argv.indexOf("--");
@@ -15,12 +14,34 @@ if (command.length === 0) {
 }
 
 const driver = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "inherit"] });
-const responses = createInterface({ input: driver.stdout })[Symbol.asyncIterator]();
+// Responses are split on LF only (DRIVER.md): U+2028 and U+2029 are not line ends here.
+const lines = [];
+const waiting = [];
+let pending = "";
+let ended = false;
+driver.stdout.setEncoding("utf8");
+driver.stdout.on("data", (chunk) => {
+  pending += chunk;
+  let end;
+  while ((end = pending.indexOf("\n")) >= 0) {
+    const line = pending.slice(0, end).replace(/\r$/, "");
+    pending = pending.slice(end + 1);
+    if (waiting.length) waiting.shift().resolve(line);
+    else lines.push(line);
+  }
+});
+driver.stdout.on("end", () => {
+  ended = true;
+  for (const waiter of waiting.splice(0)) waiter.reject(new Error("driver exited early"));
+});
+function nextLine() {
+  if (lines.length) return Promise.resolve(lines.shift());
+  if (ended) return Promise.reject(new Error("driver exited early"));
+  return new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+}
 async function ask(request) {
   driver.stdin.write(`${JSON.stringify(request)}\n`);
-  const { value, done } = await responses.next();
-  if (done) throw new Error("driver exited early");
-  return JSON.parse(value);
+  return JSON.parse(await nextLine());
 }
 
 const results = { pass: 0, fail: 0, unclaimed: 0 };
@@ -105,9 +126,11 @@ for (const [name, fixture] of await fixtures("messages")) {
     rawFull: email.content?.rawFull,
     rawFullEncoding: email.content?.rawFullEncoding ?? "utf8",
     metadataFrom: email.metadata?.from ?? null,
+    metadataSubject: email.metadata?.subject ?? null,
   };
   const problems = compare(got, fixture.expected, [
     "messageId", "threadId", "threadIdSource", "rawFull", "rawFullEncoding", "metadataFrom",
+    "metadataSubject",
   ]);
   for (const warning of fixture.expected.warningsInclude ?? []) {
     if (!email?.processing?.warnings?.includes(warning)) problems.push(`warnings: missing ${warning}`);
