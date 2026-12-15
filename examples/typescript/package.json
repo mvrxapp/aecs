@@ -71,9 +71,7 @@
     "normalize",
     "threading",
     "spec",
-    "decision-models",
-    "jev",
-    "clef"
+    "decision-models"
   ],
   "repository": {
     "type": "git",
