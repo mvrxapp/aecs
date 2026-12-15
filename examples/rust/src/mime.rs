@@ -797,7 +797,7 @@ fn attachment(node: &Node<'_>, problems: &mut Problems) -> AttachmentInfo {
         node.decoded(problems).len()
     };
     let cid = first(&node.headers, "content-id")
-        .map(|v| strip_id(v).to_string())
+        .map(|v| strip_id(v).trim().to_string())
         .filter(|v| !v.is_empty());
     AttachmentInfo {
         filename: node.filename(problems).unwrap_or_default(),

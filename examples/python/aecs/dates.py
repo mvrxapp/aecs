@@ -15,16 +15,17 @@ MONTHS = {name: index + 1 for index, name in enumerate(
 ZONES = {"ut": 0, "gmt": 0, "z": 0, "est": -300, "edt": -240, "cst": -360, "cdt": -300,
          "mst": -420, "mdt": -360, "pst": -480, "pdt": -420}
 
+# [0-9] and [A-Za-z], never \d or \w: digits and zone letters are ASCII (§6.1). Hour, minute
+# and second have two digits. Runs of space and tab are collapsed to one space first.
 _RFC5322 = re.compile(
-    r"(?:[A-Za-z]+[ \t]*,[ \t]*)?(\d{1,2})[ \t]+([A-Za-z]{3})[ \t]+(\d{2,4})[ \t]+"
-    r"(\d{1,2})[ \t]*:[ \t]*(\d{1,2})(?:[ \t]*:[ \t]*(\d{1,2}))?[ \t]*([+-]\d{4}|[A-Za-z]+)",
-    re.ASCII,
+    r"(?:[A-Za-z]+ ?, ?)?([0-9]{1,2}) ([A-Za-z]{3}) ([0-9]{2,4}) "
+    r"([0-9]{2}) ?: ?([0-9]{2})(?: ?: ?([0-9]{2}))? ?([+-][0-9]{4}|[A-Za-z]+)"
 )
 _ISO = re.compile(
-    r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})",
-    re.ASCII,
+    r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?"
+    r"(Z|[+-][0-9]{2}:[0-9]{2})"
 )
-_WSP = re.compile(r"[ \t\r\n]+")
+_WSP = re.compile(r"[ \t]+")
 
 _EPOCH_DAYS = 719163  # date(1970, 1, 1).toordinal()
 
@@ -45,14 +46,16 @@ def parse_date(value: Optional[str]) -> Tuple[Optional[str], Optional[int]]:
 
 
 def _parse(value: str) -> Tuple[Optional[str], Optional[int]]:
-    text = _WSP.sub(" ", remove_comments(unfold(value))).strip()
+    text = _WSP.sub(" ", remove_comments(unfold(value))).strip(" \t")
 
     iso = _ISO.fullmatch(text)
     if iso:
         year, month, day, hour, minute, second, zone = iso.groups()
         offset = 0 if zone == "Z" else _numeric_offset(zone.replace(":", ""))
+        if offset is None:
+            return None, None
         return _from_parts(int(year), int(month), int(day), int(hour), int(minute),
-                           int(second or 0), offset, clamp_leap_second=False)
+                           int(second), offset)
 
     match = _RFC5322.fullmatch(text)
     if not match:
@@ -68,15 +71,20 @@ def _parse(value: str) -> Tuple[Optional[str], Optional[int]]:
         year += 1900
     if zone[0] in "+-":
         offset = _numeric_offset(zone)
+        if offset is None:
+            return None, None
     else:
         offset = ZONES.get(zone.lower(), 0)
-    return _from_parts(year, month, int(day), int(hour), int(minute), int(second or 0),
-                       offset, clamp_leap_second=True)
+    return _from_parts(year, month, int(day), int(hour), int(minute), int(second or 0), offset)
 
 
-def _numeric_offset(zone: str) -> int:
-    minutes = int(zone[1:3]) * 60 + int(zone[3:5])
-    return -minutes if zone[0] == "-" else minutes
+def _numeric_offset(zone: str) -> Optional[int]:
+    """Minutes east of UTC for ``+HHMM``, or ``None`` when hours exceed 23 or minutes 59."""
+    hours, minutes = int(zone[1:3]), int(zone[3:5])
+    if hours > 23 or minutes > 59:
+        return None
+    total = hours * 60 + minutes
+    return -total if zone[0] == "-" else total
 
 
 def _days_in_month(year: int, month: int) -> int:
@@ -86,8 +94,8 @@ def _days_in_month(year: int, month: int) -> int:
 
 
 def _from_parts(year: int, month: int, day: int, hour: int, minute: int, second: int,
-                offset_minutes: int, clamp_leap_second: bool):
-    if clamp_leap_second and second == 60:
+                offset_minutes: int):
+    if second == 60:  # §6.1: a leap second is treated as 59, in either form
         second = 59
     if year < 1 or year > 9999 or not 1 <= month <= 12:
         return None, None
@@ -95,7 +103,7 @@ def _from_parts(year: int, month: int, day: int, hour: int, minute: int, second:
         return None, None
     if day < 1 or day > _days_in_month(year, month):
         return None, None
-    # Integer arithmetic, so offsets beyond what datetime.timezone allows still apply exactly.
+    # The bounds apply to the UTC instant after the zone: format_instant checks them.
     days = datetime(year, month, day).toordinal() - _EPOCH_DAYS
     timestamp = days * 86400 + hour * 3600 + minute * 60 + second - offset_minutes * 60
     iso = format_instant(timestamp)

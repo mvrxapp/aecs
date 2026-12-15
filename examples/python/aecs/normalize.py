@@ -12,7 +12,6 @@ import hashlib
 import re
 from email import errors as email_errors
 from email import policy
-from email.header import decode_header, make_header
 from email.message import Message
 from email.parser import BytesParser
 from email.utils import getaddresses
@@ -21,14 +20,16 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import __version__, charsets
 from .content import DEFAULT_FOR_AI_LIMIT, clean_text, derive_for_ai, is_forward
 from .dates import format_instant, now_instant, parse_date
-from .headers import fix_surrogates, unfold
+from .headers import WHITE_SPACE, decode_words, first_fields, fix_surrogates, header_fields, unfold
 from .htmltext import html_to_text
 from .threads import extract_ids, synthetic_message_id, thread_id, valid_message_id
 
 SPEC_VERSION = "1.2"
 PRODUCER = {"name": "aecs-python-example", "version": __version__}
 SINGLE_INSTANCE = ("from", "sender", "reply-to", "to", "cc", "bcc", "subject", "date",
-                   "message-id", "in-reply-to", "references")
+                   "message-id", "in-reply-to", "references", "mime-version", "content-type",
+                   "content-transfer-encoding", "content-disposition")
+_MASK = "\U000F0000"  # stands in for "=?" while an address list is parsed (§4.2)
 MAX_DEPTH = 64  # MIME nesting deeper than this is treated as malformed
 INTERNAL_ERROR = "x_aecspy_internal-error"
 
@@ -75,10 +76,13 @@ def _as_bytes(raw: Any) -> bytes:
 
 
 def _raw_full(octets: bytes) -> Tuple[str, str]:
-    try:
-        return octets.decode("utf-8"), "utf8"
-    except UnicodeDecodeError:
-        return base64.b64encode(octets).decode("ascii"), "base64"
+    """§4.3: a JSON string only for valid UTF-8 with no 0x00 octet, else base64."""
+    if b"\x00" not in octets:
+        try:
+            return octets.decode("utf-8"), "utf8"
+        except UnicodeDecodeError:
+            pass
+    return base64.b64encode(octets).decode("ascii"), "base64"
 
 
 def _processing(warnings: List[str], processed_at: Optional[str], **extra: Any) -> JSON:
@@ -93,10 +97,10 @@ def _processing(warnings: List[str], processed_at: Optional[str], **extra: Any) 
 
 def _minimal(octets: bytes, warnings: _Warnings, processed_at: Optional[str]) -> JSON:
     """The smallest conformant object, built without the email package."""
-    headers = _scan_headers(octets)
-    first = {}
-    for name, value in headers:
-        first.setdefault(name.lower(), value)
+    fields, _ = header_fields(octets)
+    first = first_fields(fields)
+    if any(fallback for _, _, fallback in fields):
+        warnings.add("charset-fallback")
     own = valid_message_id(first.get("message-id"))
     message_id = own or synthetic_message_id(octets)
     if not own:
@@ -106,11 +110,9 @@ def _minimal(octets: bytes, warnings: _Warnings, processed_at: Optional[str]) ->
         warnings.add("date-unparseable")
     subject = from_address = None
     try:
-        if first.get("subject") is not None:
-            subject = str(make_header(decode_header(first["subject"])))
-        found = [_address(_decode_words(name), addr)
-                 for name, addr in getaddresses([first.get("from") or ""])]
-        from_address = next((item for item in found if item), None)
+        subject = _subject(first.get("subject"), warnings)
+        found = _address_list(first.get("from"))
+        from_address = found[0] if found else None
     except Exception:  # noqa: BLE001
         pass
     references = extract_ids(first.get("references"))
@@ -128,76 +130,50 @@ def _minimal(octets: bytes, warnings: _Warnings, processed_at: Optional[str]) ->
     }
 
 
-def _scan_headers(octets: bytes) -> List[Tuple[str, str]]:
-    head = re.split(rb"\r?\n\r?\n", octets, maxsplit=1)[0]
-    text, _ = fix_surrogates(unfold(head.decode("ascii", errors="surrogateescape")))
-    headers = []
-    for line in re.split(r"\r?\n", text):
-        name, colon, value = line.partition(":")
-        if colon and name and not name[0].isspace():
-            headers.append((name.strip(), value.strip()))
-    return headers
+# --- headers (§4.2) ---------------------------------------------------------------------
+#
+# Header fields come from headers.header_fields, read from the octets: each field decoded on
+# its own and unfolded. Structure is parsed before encoded words are decoded.
 
-
-# --- headers ---------------------------------------------------------------------------
-
-def _first_raw(message: Message, name: str) -> Optional[str]:
-    for key, value in message.raw_items():
-        if key.lower() == name:
-            text, _ = fix_surrogates(str(value))
-            return text
-    return None
-
-
-def _decoded(message: Message, name: str, warnings: _Warnings) -> Optional[str]:
-    raw = _first_raw(message, name)
-    if raw is None:
+def _subject(value: Optional[str], warnings: _Warnings) -> Optional[str]:
+    if value is None:
         return None
-    try:
-        value = str(message[name])
-    except Exception:  # noqa: BLE001
-        try:
-            value = str(make_header(decode_header(unfold(raw))))
-        except Exception:  # noqa: BLE001
-            value = unfold(raw)
-    text, fallback = fix_surrogates(value)
+    text, fallback = decode_words(value.strip(WHITE_SPACE))
     if fallback:
         warnings.add("charset-fallback")
-    return re.sub(r"\r?\n", "", text)
-
-
-def _decode_words(value: str) -> str:
-    try:
-        return str(make_header(decode_header(value)))
-    except Exception:  # noqa: BLE001
-        return value
+    return text
 
 
 def _address(display: Optional[str], addr_spec: Optional[str]) -> Optional[JSON]:
-    email, _ = fix_surrogates((addr_spec or "").strip())
+    email = (addr_spec or "").replace(_MASK, "=?").strip()
     if not email:
         return None
-    name, _ = fix_surrogates((display or "").strip())
-    return {"name": name or None, "email": email}
+    name, _ = decode_words((display or "").replace(_MASK, "=?").strip())
+    return {"name": name.strip() or None, "email": email}
 
 
-def _addresses(message: Message, name: str) -> List[JSON]:
-    raw = _first_raw(message, name)
-    if raw is None:
+def _address_list(value: Optional[str]) -> List[JSON]:
+    """Every mailbox in an address field, groups flattened.
+
+    Encoded words are masked while the list is parsed, so they are never decoded inside an
+    addr-spec and decoded text never supplies a delimiter; display names are decoded after.
+    """
+    if value is None or not value.strip(WHITE_SPACE):
         return []
+    masked = value if _MASK in value else value.replace("=?", _MASK)
     found: List[JSON] = []
     try:
-        header = message[name]
+        header = policy.default.header_factory("to", masked)
         for item in header.addresses:  # groups are flattened by the header registry
             address = _address(item.display_name, item.addr_spec)
             if address:
                 found.append(address)
-        if found or not raw.strip():
+        if found:
             return found
     except Exception:  # noqa: BLE001
         found = []
-    for display, addr in getaddresses([unfold(raw)]):
-        address = _address(_decode_words(display), addr)
+    for display, addr in getaddresses([masked]):
+        address = _address(display, addr)
         if address:
             found.append(address)
     return found
@@ -452,27 +428,33 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
     if max_body_bytes is not None and 0 <= max_body_bytes < len(octets):
         source = octets[:max_body_bytes]
         warnings.add("body-truncated")
-    message = BytesParser(policy=policy.default).parsebytes(source)
-
-    names = [key.lower() for key, _ in message.raw_items()]
+    fields, body_start = header_fields(source)
+    first = first_fields(fields)
+    if any(fallback for _, _, fallback in fields):
+        warnings.add("charset-fallback")
+    names = [name for name, _, _ in fields]
     if any(names.count(name) > 1 for name in SINGLE_INSTANCE):
         warnings.add("duplicate-header")
+    # The email package ends a header line at a bare CR too; §4.2 does not, so hide bare CRs
+    # in the header section from it. Only the MIME walk uses its view of the headers.
+    head = re.sub(rb"\r(?!\n)", b" ", source[:body_start])
+    message = BytesParser(policy=policy.default).parsebytes(head + source[body_start:])
 
-    own_id = valid_message_id(_first_raw(message, "message-id"))
+    own_id = valid_message_id(first.get("message-id"))
     message_id = own_id or synthetic_message_id(octets)
     if not own_id:
         warnings.add("message-id-synthesized")
 
-    raw_date = _first_raw(message, "date")
+    raw_date = first.get("date")
     date, timestamp = parse_date(raw_date)
     if raw_date is not None and date is None:
         warnings.add("date-unparseable")
 
-    from_list = _addresses(message, "from")
-    sender = _addresses(message, "sender")
-    subject = _decoded(message, "subject", warnings)
-    raw_in_reply_to = _first_raw(message, "in-reply-to")
-    references = extract_ids(_first_raw(message, "references"))
+    from_list = _address_list(first.get("from"))
+    sender = _address_list(first.get("sender"))
+    subject = _subject(first.get("subject"), warnings)
+    raw_in_reply_to = first.get("in-reply-to")
+    references = extract_ids(first.get("references"))
     in_reply_to_ids = extract_ids(raw_in_reply_to)
     tid, source_rule = thread_id(own_id, raw_in_reply_to, references,
                                  from_list[0]["email"] if from_list else None, subject, date)
@@ -519,7 +501,7 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
 
     signals: JSON = {
         "isReply": bool(in_reply_to_ids) or bool(references),
-        "hasListUnsubscribe": _first_raw(message, "list-unsubscribe") is not None,
+        "hasListUnsubscribe": "list-unsubscribe" in first,
     }
     forward = is_forward(cleaned)
     if forward is not None:
@@ -531,16 +513,16 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
         "metadata": {
             "from": from_list[0] if from_list else None,
             "sender": sender[0] if sender else None,
-            "replyTo": _addresses(message, "reply-to"),
-            "to": _addresses(message, "to"),
-            "cc": _addresses(message, "cc"),
-            "bcc": _addresses(message, "bcc"),
+            "replyTo": _address_list(first.get("reply-to")),
+            "to": _address_list(first.get("to")),
+            "cc": _address_list(first.get("cc")),
+            "bcc": _address_list(first.get("bcc")),
             "subject": subject,
             "date": date,
             "timestamp": timestamp,
             "receivedAt": _instant(received_at),
-            "autoSubmitted": _auto_submitted(_decoded(message, "auto-submitted", warnings)),
-            "listId": _list_id(_decoded(message, "list-id", warnings)),
+            "autoSubmitted": _auto_submitted(first.get("auto-submitted")),
+            "listId": _list_id(first.get("list-id")),
         },
         "content": {
             "rawFull": raw_full,
