@@ -40,7 +40,14 @@ function record(label, response, problems) {
     console.log(`[ok] ${label}`);
   }
 }
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** Deep equality that ignores the order of object keys. */
+const canonical = (value) =>
+  Array.isArray(value)
+    ? value.map(canonical)
+    : value && typeof value === "object"
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]))
+      : value;
+const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 function compare(got, want, keys) {
   return keys
     .filter((key) => key in want && !same(got?.[key], want[key]))
@@ -97,8 +104,11 @@ for (const [name, fixture] of await fixtures("messages")) {
     threadIdSource: email.thread?.threadIdSource,
     rawFull: email.content?.rawFull,
     rawFullEncoding: email.content?.rawFullEncoding ?? "utf8",
+    metadataFrom: email.metadata?.from ?? null,
   };
-  const problems = compare(got, fixture.expected, ["messageId", "threadId", "threadIdSource", "rawFull", "rawFullEncoding"]);
+  const problems = compare(got, fixture.expected, [
+    "messageId", "threadId", "threadIdSource", "rawFull", "rawFullEncoding", "metadataFrom",
+  ]);
   for (const warning of fixture.expected.warningsInclude ?? []) {
     if (!email?.processing?.warnings?.includes(warning)) problems.push(`warnings: missing ${warning}`);
   }
