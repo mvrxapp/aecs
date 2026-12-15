@@ -9,10 +9,12 @@
  * Decoding follows the WHATWG decode algorithm: a leading byte order mark selects UTF-8,
  * UTF-16BE or UTF-16LE and is removed; otherwise a known label decodes with its encoding; an
  * absent or ignored label decodes as UTF-8, or as windows-1252 when the octets are not valid
- * UTF-8. Single-byte encodings use the tables in single-byte.ts; multi-octet encodings use
- * TextDecoder. An ignored label, a fallback to windows-1252 and a U+FFFD replacement are each
- * reported, so the caller can add `charset-fallback`.
+ * UTF-8. Single-byte encodings use the tables in single-byte.ts; EUC-KR, Big5 and the Japanese
+ * encodings use the WHATWG decoders in cjk.ts; UTF-8, UTF-16 and GBK use TextDecoder. An
+ * ignored label, a fallback to windows-1252 and a U+FFFD replacement are each reported, so the
+ * caller can add `charset-fallback`.
  */
+import { decodeBig5, decodeEucJp, decodeEucKr, decodeIso2022Jp, decodeShiftJis, type MultiOctetDecoded } from "./cjk.js";
 import { SINGLE_BYTE } from "./single-byte.js";
 
 export interface Decoded {
@@ -84,16 +86,28 @@ for (const [name, labels] of Object.entries(WHATWG_ENCODINGS)) {
   for (const label of labels.split(" ")) LABELS.set(label, name);
 }
 
-/** The TextDecoder label of each multi-octet encoding (GBK decodes with the gb18030 decoder). */
+/**
+ * The multi-octet encodings whose WHATWG decoders, with their indexes, are in cjk.ts. Node's
+ * TextDecoder uses ICU converters for these, which decode valid and invalid input differently.
+ */
+const WHATWG_DECODERS: Record<string, (bytes: Uint8Array) => MultiOctetDecoded> = {
+  "EUC-KR": decodeEucKr,
+  Big5: decodeBig5,
+  Shift_JIS: decodeShiftJis,
+  "EUC-JP": decodeEucJp,
+  "ISO-2022-JP": decodeIso2022Jp,
+};
+
+/**
+ * The TextDecoder label of each other multi-octet encoding (GBK decodes with the gb18030
+ * decoder). Node's TextDecoder agrees with the WHATWG decoder on each of these: the unit tests
+ * compare them with the reference checker's WHATWG decoders over every two-octet pair, random
+ * four-octet GB 18030 sequences and random invalid input.
+ */
 const MULTI_OCTET: Record<string, string> = {
   "UTF-8": "utf-8",
   GBK: "gb18030",
   gb18030: "gb18030",
-  Big5: "big5",
-  "EUC-JP": "euc-jp",
-  "ISO-2022-JP": "iso-2022-jp",
-  Shift_JIS: "shift_jis",
-  "EUC-KR": "euc-kr",
   "UTF-16BE": "utf-16be",
   "UTF-16LE": "utf-16le",
 };
@@ -126,39 +140,10 @@ function decodeWithTextDecoder(bytes: Uint8Array, label: string): { text: string
   }
 }
 
-/**
- * Shift_JIS. The ICU decoder behind TextDecoder swaps 0x1A, 0x1C and 0x7F and rejects a lone
- * 0x80, where the WHATWG decoder maps each of these octets, outside a two-octet sequence, to
- * the code point of the same value. Those octets are decoded here; the runs between them go to
- * TextDecoder.
- */
-function decodeShiftJis(bytes: Uint8Array): { text: string; replaced: boolean } {
-  let text = "";
-  let replaced = false;
-  let runStart = 0;
-  let lead = false;
-  for (let i = 0; i < bytes.length; i++) {
-    const byte = bytes[i]!;
-    if (lead) {
-      lead = false;
-      if ((byte >= 0x40 && byte <= 0x7e) || (byte >= 0x80 && byte <= 0xfc)) continue; // a trail octet
-    }
-    if (byte === 0x1a || byte === 0x1c || byte === 0x7f || byte === 0x80) {
-      const run = decodeWithTextDecoder(bytes.subarray(runStart, i), "shift_jis");
-      text += run.text + String.fromCharCode(byte);
-      replaced ||= run.replaced;
-      runStart = i + 1;
-      continue;
-    }
-    if ((byte >= 0x81 && byte <= 0x9f) || (byte >= 0xe0 && byte <= 0xfc)) lead = true;
-  }
-  const run = decodeWithTextDecoder(bytes.subarray(runStart), "shift_jis");
-  return { text: text + run.text, replaced: replaced || run.replaced };
-}
-
 /** Decode with a known WHATWG encoding. `replaced` is true when U+FFFD replaced octets. */
 function decodeWith(bytes: Uint8Array, name: string): { text: string; replaced: boolean } {
-  if (name === "Shift_JIS") return decodeShiftJis(bytes);
+  const whatwg = WHATWG_DECODERS[name];
+  if (whatwg !== undefined) return whatwg(bytes);
   const multi = MULTI_OCTET[name];
   if (multi !== undefined) return decodeWithTextDecoder(bytes, multi);
   const high = SINGLE_BYTE[name]!;

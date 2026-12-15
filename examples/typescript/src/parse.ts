@@ -539,6 +539,7 @@ function toAttachment(part: MimePart, id: string, warnings: Warnings): Attachmen
   const container = part.contentType.startsWith("multipart/") || part.contentType.startsWith("message/");
   // Containers are not transfer-decoded: their size is the body as received.
   const bytes = container ? part.body : decodedBody(part);
+  if (part.malformedEncoding) warnings.add("malformed-mime");
   const contentId = firstHeader(part.headers, "content-id");
   let cid = contentId === null ? null : contentId.trim();
   if (cid && cid.startsWith("<") && cid.endsWith(">")) cid = cid.slice(1, -1).trim();

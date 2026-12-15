@@ -47,17 +47,19 @@ test("HTML to text drops head, title, template, script, style and hidden content
   const html = [
     "<html><head><title>Title text</title><style>p { color: red }</style><meta name=x></head><body>",
     "<p>Visible paragraph.</p>",
-    "<script>alert('script text')</script><template><p>template text</p></template>",
+    "<script>alert('script text')</script>",
     '<div style="display: none">display none text</div>',
     "<span style='color:red; visibility:hidden !important'>visibility hidden text</span>",
     "<p hidden>hidden attribute text</p>",
     '<blockquote>Quoted <b>line</b></blockquote><p>Link: <a href="https://example.com/x">click here</a></p>',
+    // A template start tag is a cut tag: it and everything after it are hidden content.
+    "<template><p>template text</p></template><p>after the cut</p>",
     "</body></html>",
   ].join("");
   const email = await parse(message(["From: a@example.com", "Content-Type: text/html; charset=utf-8"], [html]));
   assert.equal(email.processing.textSource, "text/html");
   assert.equal(email.content.html, html);
-  for (const hidden of ["Title text", "color: red", "script text", "template text", "display none", "visibility hidden", "hidden attribute"]) {
+  for (const hidden of ["Title text", "color: red", "script text", "template text", "after the cut", "display none", "visibility hidden", "hidden attribute"]) {
     assert.ok(!email.content.text.includes(hidden), `text keeps ${hidden}`);
   }
   assert.match(email.content.text, /Visible paragraph\./);

@@ -224,7 +224,6 @@ const HIDDEN_CASES = [
   "<div hidden><table><caption></div>SECRET</caption></table></div>",
   "<div hidden><object></div>SECRET</object></div>",
   "<div hidden><marquee></div>SECRET</marquee></div>",
-  "<div hidden><template></div></template>SECRET</div>",
   "<div hidden><span><table></div></span><tr><td>SECRET</td></tr></table></div>",
   "<body><div hidden></body>SECRET</div>",
   "<html><body><div hidden></html>SECRET</div>",

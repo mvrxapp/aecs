@@ -6,21 +6,41 @@
  * end tags, table scope boundaries, foster parenting and the adoption agency algorithm are the
  * parser's, not a hand-written approximation. The tree is then walked once, iteratively.
  *
- * Content of head, title, style, script and template and comments is left out without a
- * warning. Hidden content is left out too: elements with the hidden attribute or an inline
- * style of display:none or visibility:hidden (and, as the specification recommends,
- * font-size:0 and opacity:0), the content of datalist, iframe, noembed, noframes, rp, audio,
- * canvas, object and video, a dialog without open and a details without open apart from its
- * first summary child. `hidden` reports that hidden text other than White_Space was dropped,
- * so the caller can add `hidden-content`.
+ * Three rules of AECS-1 narrow what the parser decides:
+ * - The first start tag token named frameset, select, svg, math, template or noscript (a cut
+ *   tag) ends the readable content: parsing stops just before it, and the tag and everything
+ *   after it are hidden content, so `hidden` is set.
+ * - The document mode comes from the DOCTYPE only when it has the plain form of DOCTYPE_FORM
+ *   below; any other DOCTYPE, or none, is quirks mode.
+ * - U+0000 is what the parser makes of it: dropped from text, U+FFFD in raw text, attributes and
+ *   names. A U+FFFD never counts as hidden text.
+ *
+ * Content of head, title, style and script and comments is left out without a warning. Hidden
+ * content is left out too: elements with the hidden attribute or an inline style of
+ * display:none or visibility:hidden (and, as the specification recommends, font-size:0 and
+ * opacity:0), the content of datalist, iframe, noembed, noframes, rp, audio, canvas, object
+ * and video, a dialog without open and a details without open apart from its first summary
+ * child. `hidden` reports that hidden text other than White_Space and U+FFFD was dropped, or
+ * that a cut tag ended the content, so the caller can add `hidden-content`.
  *
  * Bounds: the parser's work per tag grows with the depth of open elements and with the
  * attributes of the tag, so parsing stops when more than MAX_HTML_DEPTH elements are open or a
  * tag has more than MAX_HTML_ATTRIBUTES attributes. What was parsed before that point is
- * rendered and `truncated` is set, so the caller can add `body-truncated`. Work is linear in
- * the input times those bounds.
+ * rendered and `truncated` is set, so the caller can add `body-truncated`. parse5's default
+ * tree adapter is quadratic in three places, which the adapter here replaces: merging the
+ * attributes of a repeated html or body start tag, and inserting a foster-parented node or
+ * text before a table. With those and the bounds, the time grows linearly with the input
+ * (the unit tests time each adversarial shape at about 1 MB).
  */
-import { type DefaultTreeAdapterMap, type DefaultTreeAdapterTypes, Parser, type TreeAdapter, defaultTreeAdapter } from "parse5";
+import {
+  type DefaultTreeAdapterMap,
+  type DefaultTreeAdapterTypes,
+  html as HTML,
+  Parser,
+  type TreeAdapter,
+  type Token,
+  defaultTreeAdapter,
+} from "parse5";
 
 type P5Node = DefaultTreeAdapterTypes.Node;
 type P5Element = DefaultTreeAdapterTypes.Element;
@@ -32,7 +52,9 @@ export const MAX_HTML_DEPTH = 512;
 export const MAX_HTML_ATTRIBUTES = 256;
 
 /** Content that is never text: left out with no warning. */
-const EXCLUDED = new Set(["head", "title", "style", "script", "template"]);
+const EXCLUDED = new Set(["head", "title", "style", "script"]);
+/** The first start tag with one of these names ends the readable content (AECS-1 §4.3.3). */
+const CUT_TAGS = new Set(["frameset", "select", "svg", "math", "template", "noscript"]);
 /** Elements whose content a browser never renders: their text is hidden content. */
 const UNRENDERED = new Set(["datalist", "noembed", "noframes", "rp", "iframe", "object", "canvas", "video", "audio"]);
 const BLOCK = new Set([
@@ -41,7 +63,8 @@ const BLOCK = new Set([
   "main", "nav", "ol", "p", "pre", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
 ]);
 const PARAGRAPH = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol", "dl", "pre"]);
-const NOT_WHITE_SPACE = /[^\p{White_Space}]/u;
+/** A character that makes dropped text hidden content: not White_Space and not U+FFFD. */
+const NOT_WHITE_SPACE = /[^\p{White_Space}\uFFFD]/u;
 
 class Renderer {
   hiddenText = false;
@@ -150,11 +173,128 @@ function attribute(element: P5Element, name: string): string | null {
 /** Thrown from the parser's hooks when a bound is reached. */
 class HtmlLimit extends Error {}
 
-/** Parse a document; past a bound, the tree built so far and `truncated`. */
-function parseDocument(html: string): { document: P5Document; truncated: boolean } {
+/** Thrown from the parser's hooks at the first cut tag. */
+class HtmlCut extends Error {}
+
+// The WHATWG "initial" insertion mode's quirks conditions for a DOCTYPE, lowercased; the
+// identifiers are compared ASCII case-insensitively. Limited-quirks mode builds the same tree
+// as no-quirks mode.
+const QUIRKS_PUBLIC_IDS = new Set(["-//w3o//dtd w3 html strict 3.0//en//", "-/w3c/dtd html 4.0 transitional/en", "html"]);
+const QUIRKS_SYSTEM_ID = "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd";
+const QUIRKS_PUBLIC_PREFIXES = [
+  "+//silmaril//dtd html pro v0r11 19970101//", "-//as//dtd html 3.0 aswedit + extensions//",
+  "-//advasoft ltd//dtd html 3.0 aswedit + extensions//", "-//ietf//dtd html 2.0 level 1//",
+  "-//ietf//dtd html 2.0 level 2//", "-//ietf//dtd html 2.0 strict level 1//",
+  "-//ietf//dtd html 2.0 strict level 2//", "-//ietf//dtd html 2.0 strict//", "-//ietf//dtd html 2.0//",
+  "-//ietf//dtd html 2.1e//", "-//ietf//dtd html 3.0//", "-//ietf//dtd html 3.2 final//", "-//ietf//dtd html 3.2//",
+  "-//ietf//dtd html 3//", "-//ietf//dtd html level 0//", "-//ietf//dtd html level 1//",
+  "-//ietf//dtd html level 2//", "-//ietf//dtd html level 3//", "-//ietf//dtd html strict level 0//",
+  "-//ietf//dtd html strict level 1//", "-//ietf//dtd html strict level 2//", "-//ietf//dtd html strict level 3//",
+  "-//ietf//dtd html strict//", "-//ietf//dtd html//", "-//metrius//dtd metrius presentational//",
+  "-//microsoft//dtd internet explorer 2.0 html strict//", "-//microsoft//dtd internet explorer 2.0 html//",
+  "-//microsoft//dtd internet explorer 2.0 tables//", "-//microsoft//dtd internet explorer 3.0 html strict//",
+  "-//microsoft//dtd internet explorer 3.0 html//", "-//microsoft//dtd internet explorer 3.0 tables//",
+  "-//netscape comm. corp.//dtd html//", "-//netscape comm. corp.//dtd strict html//",
+  "-//o'reilly and associates//dtd html 2.0//", "-//o'reilly and associates//dtd html extended 1.0//",
+  "-//o'reilly and associates//dtd html extended relaxed 1.0//", "-//sq//dtd html 2.0 hotmetal + extensions//",
+  "-//softquad software//dtd hotmetal pro 6.0::19990601::extensions to html 4.0//",
+  "-//softquad//dtd hotmetal pro 4.0::19971010::extensions to html 4.0//", "-//spyglass//dtd html 2.0 extended//",
+  "-//sun microsystems corp.//dtd hotjava html//", "-//sun microsystems corp.//dtd hotjava strict html//",
+  "-//w3c//dtd html 3 1995-03-24//", "-//w3c//dtd html 3.2 draft//", "-//w3c//dtd html 3.2 final//",
+  "-//w3c//dtd html 3.2//", "-//w3c//dtd html 3.2s draft//", "-//w3c//dtd html 4.0 frameset//",
+  "-//w3c//dtd html 4.0 transitional//", "-//w3c//dtd html experimental 19960712//",
+  "-//w3c//dtd html experimental 970421//", "-//w3c//dtd w3 html//", "-//w3o//dtd w3 html 3.0//",
+  "-//webtechs//dtd mozilla html 2.0//", "-//webtechs//dtd mozilla html//",
+];
+const QUIRKS_PUBLIC_PREFIXES_NO_SYSTEM = ["-//w3c//dtd html 4.01 frameset//", "-//w3c//dtd html 4.01 transitional//"];
+
+/**
+ * The only DOCTYPE form whose name and identifiers are read (AECS-1 §4.3.3): `<!DOCTYPE`, ASCII
+ * whitespace and a name, then optionally `PUBLIC` and a quoted public identifier with an
+ * optional quoted system identifier, or `SYSTEM` and a quoted system identifier, then optional
+ * ASCII whitespace and `>`. Keywords are ASCII case-insensitive (the `i` flag without `u` folds
+ * no other character onto an ASCII letter); an identifier is in double or single quotes and
+ * holds no U+0000. Anchored and unambiguous: linear.
+ */
+const QUOTED = `("[^"\\0]*"|'[^'\\0]*')`;
+const DOCTYPE_FORM = new RegExp(
+  `^<!doctype[\\t\\n\\f ]+([^\\t\\n\\f >\\0]+)` +
+    `(?:[\\t\\n\\f ]+(?:public[\\t\\n\\f ]+${QUOTED}(?:[\\t\\n\\f ]+${QUOTED})?|system[\\t\\n\\f ]+${QUOTED}))?` +
+    `[\\t\\n\\f ]*>$`,
+  "i",
+);
+
+/** True when a DOCTYPE (its markup from `<!` to `>`, line breaks as LF) gives quirks mode. */
+export function doctypeIsQuirks(raw: string): boolean {
+  const match = DOCTYPE_FORM.exec(raw);
+  if (!match) return true;
+  const [, name, publicQuoted, systemAfterPublic, systemOnly] = match;
+  if (asciiLower(name!) !== "html") return true;
+  const publicId = publicQuoted === undefined ? null : asciiLower(publicQuoted.slice(1, -1));
+  const systemQuoted = systemAfterPublic ?? systemOnly;
+  const systemId = systemQuoted === undefined ? null : asciiLower(systemQuoted.slice(1, -1));
+  if (systemId === QUIRKS_SYSTEM_ID) return true;
+  if (publicId !== null) {
+    if (QUIRKS_PUBLIC_IDS.has(publicId) || QUIRKS_PUBLIC_PREFIXES.some((prefix) => publicId.startsWith(prefix))) {
+      return true;
+    }
+    if (systemId === null && QUIRKS_PUBLIC_PREFIXES_NO_SYSTEM.some((prefix) => publicId.startsWith(prefix))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Parse a document up to the first cut tag; past a bound, the tree built so far and
+ * `truncated`. `cut` is true when a cut tag ended the content.
+ */
+function parseDocument(html: string): { document: P5Document; truncated: boolean; cut: boolean } {
   let open = 0;
+  // The markup of the DOCTYPE the parser is processing, while it processes it.
+  let doctype: string | null = null;
+  // The attribute names of each element that has adopted attributes from a repeated html or
+  // body start tag, so each adoption costs the size of the tag, not of the element.
+  const attributeNames = new WeakMap<P5Element, Set<string>>();
   const treeAdapter: TreeAdapter<DefaultTreeAdapterMap> = {
     ...defaultTreeAdapter,
+    // The default adapter builds a set of the recipient's attribute names on every call.
+    adoptAttributes(recipient, attrs) {
+      let names = attributeNames.get(recipient);
+      if (names === undefined) {
+        names = new Set(recipient.attrs.map((attr) => attr.name));
+        attributeNames.set(recipient, names);
+      }
+      for (const attr of attrs) {
+        if (names.has(attr.name)) continue;
+        names.add(attr.name);
+        recipient.attrs.push(attr);
+      }
+    },
+    // The default adapter finds the reference node by searching from the first child. A
+    // foster-parented node goes just before the table, which is the last or a late child, so
+    // the search runs from the end.
+    insertBefore(parentNode, newNode, referenceNode) {
+      parentNode.childNodes.splice(parentNode.childNodes.lastIndexOf(referenceNode), 0, newNode);
+      newNode.parentNode = parentNode;
+    },
+    insertTextBefore(parentNode, text, referenceNode) {
+      const index = parentNode.childNodes.lastIndexOf(referenceNode);
+      const previous = parentNode.childNodes[index - 1];
+      if (previous !== undefined && defaultTreeAdapter.isTextNode(previous)) {
+        previous.value += text;
+        return;
+      }
+      const node = defaultTreeAdapter.createTextNode(text);
+      parentNode.childNodes.splice(index, 0, node);
+      node.parentNode = parentNode;
+    },
+    // The parser sets the mode once, in the initial insertion mode: from the DOCTYPE token
+    // there, otherwise quirks. The mode is taken from the DOCTYPE's markup instead.
+    setDocumentMode(document, mode) {
+      document.mode =
+        doctype === null ? mode : doctypeIsQuirks(doctype) ? HTML.DOCUMENT_MODE.QUIRKS : HTML.DOCUMENT_MODE.NO_QUIRKS;
+    },
     // Every push onto and every removal from the stack of open elements calls one of these.
     onItemPush() {
       open += 1;
@@ -165,25 +305,51 @@ function parseDocument(html: string): { document: P5Document; truncated: boolean
     },
   };
   const parser = new Parser<DefaultTreeAdapterMap>({ treeAdapter, scriptingEnabled: false });
-  // parse5 checks each new attribute against the tag's earlier ones, so one tag costs the
-  // square of its attribute count. parse5 is pinned to an exact version; this wraps the
-  // tokenizer step that adds an attribute to the tag.
+  // parse5 is pinned to an exact version; the hooks below wrap its tokenizer and its token
+  // handlers. The tokenizer reads the whole input as one chunk, so its offset indexes `html`.
   const tokenizer = parser.tokenizer as unknown as {
     _leaveAttrName(): void;
+    _stateMarkupDeclarationOpen(cp: number): void;
     currentToken: { attrs: unknown[] } | null;
+    preprocessor: { offset: number };
   };
+  // parse5 checks each new attribute against the tag's earlier ones, so one tag costs the
+  // square of its attribute count.
   const leaveAttrName = tokenizer._leaveAttrName;
   tokenizer._leaveAttrName = function (this: typeof tokenizer) {
     if ((this.currentToken?.attrs.length ?? 0) >= MAX_HTML_ATTRIBUTES) throw new HtmlLimit();
     leaveAttrName.call(this);
   };
+  // "<!" has been read when this state starts, with the offset at the character after it.
+  let declarationStart = 0;
+  const markupDeclarationOpen = tokenizer._stateMarkupDeclarationOpen;
+  tokenizer._stateMarkupDeclarationOpen = function (this: typeof tokenizer, cp: number) {
+    declarationStart = this.preprocessor.offset - 2;
+    markupDeclarationOpen.call(this, cp);
+  };
+  // A DOCTYPE token is emitted at its ">" (or at the end of the input).
+  const onDoctype = parser.onDoctype;
+  parser.onDoctype = function (this: typeof parser, token: Token.DoctypeToken) {
+    doctype = html.slice(declarationStart, tokenizer.preprocessor.offset + 1).replace(/\r\n?/g, "\n");
+    try {
+      onDoctype.call(this, token);
+    } finally {
+      doctype = null;
+    }
+  };
+  const onStartTag = parser.onStartTag;
+  parser.onStartTag = function (this: typeof parser, token: Token.TagToken) {
+    if (CUT_TAGS.has(token.tagName)) throw new HtmlCut();
+    onStartTag.call(this, token);
+  };
   try {
     parser.tokenizer.write(html, true);
   } catch (error) {
+    if (error instanceof HtmlCut) return { document: parser.document, truncated: false, cut: true };
     if (!(error instanceof HtmlLimit)) throw error;
-    return { document: parser.document, truncated: true };
+    return { document: parser.document, truncated: true, cut: false };
   }
-  return { document: parser.document, truncated: false };
+  return { document: parser.document, truncated: false, cut: false };
 }
 
 interface Frame {
@@ -201,8 +367,9 @@ interface Frame {
  * parsing stopped at a bound. Never throws for string input.
  */
 export function renderHtml(html: string): { text: string; hidden: boolean; truncated: boolean } {
-  const { document, truncated } = parseDocument(html);
+  const { document, truncated, cut } = parseDocument(html);
   const renderer = new Renderer();
+  renderer.hiddenText = cut;
   const pending: Frame[] = [{ node: document, excluded: false, hidden: false }];
   while (pending.length) {
     const frame = pending.pop()!;
@@ -240,7 +407,6 @@ export function renderHtml(html: string): { text: string; hidden: boolean; trunc
         renderer.start(tag, node);
         pending.push({ node, excluded, hidden, exit: tag });
       }
-      if (tag === "template") continue; // its content is a separate fragment, and excluded
     }
     for (let i = node.childNodes.length - 1; i >= 0; i--) {
       const child = node.childNodes[i]!;

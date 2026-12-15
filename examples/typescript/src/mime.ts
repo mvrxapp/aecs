@@ -84,6 +84,8 @@ export interface MimePart {
   /** True when the part is a multipart that could not be split into parts. */
   malformed: boolean;
   decodedBody?: Uint8Array;
+  /** Set with `decodedBody`: true when a base64 body is not complete padded groups of four. */
+  malformedEncoding?: boolean;
   decodedText?: Decoded;
 }
 
@@ -229,6 +231,113 @@ function trimBlanks(value: string): string {
 export function firstHeader(headers: HeaderField[], name: string): string | null {
   for (const field of headers) if (field.name === name) return field.value;
   return null;
+}
+
+// --- Content-Type (AECS-1 §4.3.2) --------------------------------------------------------
+
+const TSPECIALS = '()<>@,;:\\"/[]?=';
+
+/** An RFC 2045 token character: `!` to `~` other than the tspecials. */
+function isTokenChar(ch: string): boolean {
+  return ch >= "!" && ch <= "~" && !TSPECIALS.includes(ch);
+}
+
+/**
+ * Remove comments outside quoted strings; an unclosed comment runs to the end. Inside a quoted
+ * string or a comment, a backslash escapes the next character.
+ */
+export function removeCommentsOutsideQuotes(value: string): string {
+  let out = "";
+  let depth = 0;
+  let quoted = false;
+  const n = value.length;
+  for (let i = 0; i < n; i++) {
+    const ch = value[i]!;
+    if (depth) {
+      if (ch === "\\") i++;
+      else if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+    } else if (quoted) {
+      out += ch;
+      if (ch === "\\" && i + 1 < n) out += value[++i];
+      else if (ch === '"') quoted = false;
+    } else if (ch === "(") depth = 1;
+    else {
+      out += ch;
+      quoted = ch === '"';
+    }
+  }
+  return out;
+}
+
+/**
+ * A `Content-Type` value read with the AECS-1 §4.3.2 grammar: comments outside quoted strings
+ * removed, then `type "/" subtype *(";" [name "=" value])` with optional spaces and tabs around
+ * every element, where type, subtype and name are tokens and value is a token or a closed
+ * quoted string. Returns null for an absent field and "malformed" for any value that does not
+ * match (an empty one included); otherwise the ASCII-lowercased `type/subtype` and the
+ * parameters, names ASCII-lowercased, the first of two with one name kept. `charset*` is a
+ * name of its own, never `charset`.
+ */
+export function parseMediaType(
+  value: string | null,
+): { type: string; params: Map<string, string> } | "malformed" | null {
+  if (value === null) return null;
+  const text = removeCommentsOutsideQuotes(value);
+  const n = text.length;
+  let i = 0;
+  const skip = () => {
+    while (i < n && (text[i] === " " || text[i] === "\t")) i++;
+  };
+  const token = (): string | null => {
+    const from = i;
+    while (i < n && isTokenChar(text[i]!)) i++;
+    return i > from ? text.slice(from, i) : null;
+  };
+  skip();
+  const kind = token();
+  skip();
+  if (kind === null || text[i] !== "/") return "malformed";
+  i++;
+  skip();
+  const subtype = token();
+  if (subtype === null) return "malformed";
+  const params = new Map<string, string>();
+  skip();
+  while (i < n) {
+    if (text[i] !== ";") return "malformed";
+    i++;
+    skip();
+    if (i >= n || text[i] === ";") continue;
+    const name = token();
+    skip();
+    if (name === null || text[i] !== "=") return "malformed";
+    i++;
+    skip();
+    let parameter: string | null;
+    if (text[i] === '"') {
+      parameter = "";
+      i++;
+      while (i < n && text[i] !== '"') {
+        if (text[i] === "\\" && i + 1 < n) i++;
+        parameter += text[i];
+        i++;
+      }
+      if (i >= n) return "malformed";
+      i++;
+    } else {
+      parameter = token();
+      if (parameter === null) return "malformed";
+    }
+    const key = asciiLower(name);
+    if (!params.has(key)) params.set(key, parameter);
+    skip();
+  }
+  return { type: asciiLower(`${kind}/${subtype}`), params };
+}
+
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]+/g, (upper) => upper.toLowerCase());
 }
 
 // --- parameters (RFC 2045, RFC 2231) ------------------------------------------------------
@@ -432,10 +541,12 @@ const BASE64 = new Int16Array(256).fill(-1);
   .forEach((ch, index) => {
     BASE64[ch.charCodeAt(0)] = index;
   });
-BASE64["-".charCodeAt(0)] = 62; // URL-safe alphabet, tolerated
-BASE64["_".charCodeAt(0)] = 63;
-
-/** Lenient base64: characters outside the alphabet are skipped; decoding stops at padding. */
+/**
+ * base64 as AECS-1 §4.3.2 (after RFC 2045 §6.8) decodes it: octets outside the alphabet are
+ * skipped and decoding stops at the first `=`. Each group of four characters gives three
+ * octets; a final group of three or two gives two or one (unused bits ignored), and a final
+ * single character gives none.
+ */
 export function decodeBase64(input: Uint8Array): Uint8Array {
   const out = new Uint8Array(Math.floor((input.length * 3) / 4) + 3);
   let length = 0;
@@ -443,12 +554,7 @@ export function decodeBase64(input: Uint8Array): Uint8Array {
   let bits = 0;
   for (let i = 0; i < input.length; i++) {
     const byte = input[i]!;
-    if (byte === 0x3d) {
-      // "=" padding ends a quantum; a later quantum (concatenated base64) restarts cleanly.
-      buffer = 0;
-      bits = 0;
-      continue;
-    }
+    if (byte === 0x3d) break;
     const value = BASE64[byte]!;
     if (value < 0) continue;
     buffer = ((buffer << 6) | value) & 0xffffff;
@@ -459,6 +565,25 @@ export function decodeBase64(input: Uint8Array): Uint8Array {
     }
   }
   return out.subarray(0, length);
+}
+
+/**
+ * True unless a base64 body, with CR, LF, space and tab removed, is complete groups of four
+ * alphabet characters with padding (`=` or `==`) only at the end of the last group.
+ */
+export function base64Malformed(input: Uint8Array): boolean {
+  let count = 0;
+  let padding = 0;
+  for (let i = 0; i < input.length; i++) {
+    const byte = input[i]!;
+    if (byte === 0x0d || byte === 0x0a || byte === 0x20 || byte === 0x09) continue;
+    count++;
+    if (byte === 0x3d) {
+      padding++;
+      if (padding > 2) return true;
+    } else if (padding || BASE64[byte]! < 0) return true;
+  }
+  return count % 4 !== 0;
 }
 
 const HEX = (byte: number): number => {
@@ -501,6 +626,7 @@ export function decodeQuotedPrintable(input: Uint8Array): Uint8Array {
 export function decodedBody(part: MimePart): Uint8Array {
   if (part.decodedBody) return part.decodedBody;
   const encoding = (firstHeader(part.headers, "content-transfer-encoding") ?? "").trim().toLowerCase();
+  part.malformedEncoding = encoding === "base64" && base64Malformed(part.body);
   part.decodedBody =
     encoding === "base64"
       ? decodeBase64(part.body)
@@ -532,17 +658,28 @@ function parsePart(
   budget.parts += 1;
   const { headers, bodyStart } = parseHeaderBlock(bytes, start, end, warnings, depth === 0 && parentType === null);
   checkDuplicateHeaders(headers, warnings);
-  const type = parseStructured(firstHeader(headers, "content-type"), warnings);
-  let contentType = /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+$/.test(type.value) ? type.value : "";
-  if (!contentType) {
-    if (type.value) warnings.add("malformed-mime");
+  const typeHeader = firstHeader(headers, "content-type");
+  const media = parseMediaType(typeHeader);
+  let contentType: string;
+  const params: Record<string, string> = Object.create(null);
+  if (media === null) {
     contentType = parentType === "multipart/digest" ? "message/rfc822" : "text/plain";
+  } else if (media === "malformed") {
+    // Neither a text leaf nor a multipart: the part is opaque, an attachment.
+    warnings.add("malformed-mime");
+    contentType = "application/octet-stream";
+  } else {
+    contentType = media.type;
+    for (const [key, text] of media.params) params[key] = text;
+    // A filename in `name` may be split or encoded as RFC 2231 describes (`name*`).
+    const name = parseStructured(typeHeader, warnings).params.name;
+    if (name !== undefined) params.name = name;
   }
   const disposition = parseStructured(firstHeader(headers, "content-disposition"), warnings);
   const part: MimePart = {
     headers,
     contentType,
-    params: contentType === type.value ? type.params : {},
+    params,
     disposition: disposition.value || null,
     dispositionParams: disposition.params,
     body: bytes.subarray(bodyStart, end),
@@ -735,6 +872,7 @@ function walk(part: MimePart, body: SelectedBody, warnings: Warnings, selected: 
   }
   if (isTextLeaf(part)) {
     const decoded = leafText(part);
+    if (part.malformedEncoding) warnings.add("malformed-mime");
     if (selected) {
       if (decoded.fallback) warnings.add("charset-fallback");
       const kind = type === "text/html" ? "html" : "plain";
