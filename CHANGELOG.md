@@ -67,6 +67,12 @@ Spec release history is also kept in each spec's Versioning section
   stricter Message-ID validity and extraction, the strict `Date` grammar and base64 `rawFull`
   for 0x00. Its tests use reserved example domains.
 - Rust example (`examples/rust`): conforms to AECS-1 1.2, with adversarial robustness tests.
+- All three examples follow the 1.2 review rounds: WHATWG charset labels and decoding with
+  the byte order mark removed, strict encoded words, one header-line rule for messages and
+  MIME parts, and hidden HTML decided by HTML tree construction (the TypeScript example uses
+  `parse5`; Python and Rust carry a bounded tree builder). `postal-mime` is no longer used.
+- The conformance runner checks body text and `metadata.subject`, and reads driver output
+  split on LF only.
 - Documentation: agent-first README with a before-and-after example, new `AGENTS.md`,
   `CONTRIBUTING.md` and `llms.txt`, example READMEs in one shape, and the TypeScript guide
   and docs site updated to the 1.2 field names. The package is built from source, not npm.
