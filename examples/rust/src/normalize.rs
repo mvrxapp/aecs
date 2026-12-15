@@ -3,11 +3,11 @@
 use base64::Engine as _;
 use serde::Serialize;
 
-use crate::address::{parse_address_list, Address};
+use crate::address::{first_mailbox, parse_address_list, Address};
 use crate::content::{self, Segment, DEFAULT_FOR_AI_MAX_CHARS};
 use crate::dates::{format_timestamp, normalize_date};
 use crate::hex::sha256_hex;
-use crate::mime::{self, first, Header, Problems};
+use crate::mime::{self, first, Header, Problems, MAX_HEADER_BYTES, MAX_HEADER_FIELDS};
 use crate::threading::{
     extract_ids, synthetic_message_id, thread_id, valid_message_id, ThreadIdSource, ThreadInput,
 };
@@ -17,20 +17,26 @@ pub const SPEC_VERSION: &str = "1.2";
 /// `processing.producer.name`.
 pub const PRODUCER_NAME: &str = "aecs-example-rust";
 
-/// Headers RFC 5322 allows only once (§4.2).
-const SINGLE_INSTANCE: &[&str] = &[
-    "from",
-    "sender",
-    "reply-to",
-    "to",
-    "cc",
-    "bcc",
-    "subject",
-    "date",
-    "message-id",
-    "in-reply-to",
-    "references",
-];
+/// Why a message could not be normalised.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NormalizeError {
+    /// The message header section is over the header-size bound, so `messageId`,
+    /// `threadId` and `metadata.date` could come from a truncated section (§4.3.2).
+    HeaderSectionTooLarge,
+}
+
+impl std::fmt::Display for NormalizeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NormalizeError::HeaderSectionTooLarge => write!(
+                f,
+                "the header section is over {MAX_HEADER_FIELDS} fields or {MAX_HEADER_BYTES} octets"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for NormalizeError {}
 
 /// Choices a producer makes that AECS-1 leaves open.
 #[derive(Clone, Debug)]
@@ -193,15 +199,23 @@ fn list_id(value: &str) -> Option<String> {
 }
 
 /// Normalise one message with the default options.
-pub fn normalize(raw: &[u8]) -> NormalizedEmail {
+pub fn normalize(raw: &[u8]) -> Result<NormalizedEmail, NormalizeError> {
     normalize_with(raw, &NormalizeOptions::default())
 }
 
-/// Normalise one message. Never panics and never fails: problems become warnings.
-pub fn normalize_with(raw: &[u8], options: &NormalizeOptions) -> NormalizedEmail {
+/// Normalise one message. Never panics. It fails only when the message header section is
+/// over the header-size bound (§4.3.2); every other problem becomes a warning.
+pub fn normalize_with(
+    raw: &[u8],
+    options: &NormalizeOptions,
+) -> Result<NormalizedEmail, NormalizeError> {
     let mut problems = Problems::default();
     let (section, mut body) = mime::split_header_body(raw);
-    let mut headers: Vec<Header> = mime::parse_headers(section, &mut problems);
+    let parsed = mime::parse_headers(section, &mut problems);
+    if parsed.truncated {
+        return Err(NormalizeError::HeaderSectionTooLarge);
+    }
+    let mut headers: Vec<Header> = parsed.headers;
     if headers.is_empty() && !section.is_empty() {
         // Nothing that reads as a header: the whole message is body text.
         body = raw;
@@ -228,17 +242,9 @@ pub fn normalize_with(raw: &[u8], options: &NormalizeOptions) -> NormalizedEmail
         warnings.push("date-unparseable");
     }
 
-    // Duplicates of single-instance headers (§4.2).
-    if SINGLE_INSTANCE
-        .iter()
-        .any(|name| headers.iter().filter(|h| h.name == *name).count() > 1)
-    {
-        warnings.push("duplicate-header");
-    }
-
-    let first_address =
-        |name: &str| header(name).and_then(|v| parse_address_list(v).into_iter().next());
+    let first_address = |name: &str| header(name).and_then(first_mailbox);
     let list = |name: &str| header(name).map(parse_address_list).unwrap_or_default();
+    // The first mailbox (§4.2); rule 4 hashes its addr-spec, or "" when there is none.
     let from = first_address("from");
     let subject = header("subject").map(|v| {
         let (text, fell_back) = mime::decode_words(v);
@@ -274,11 +280,18 @@ pub fn normalize_with(raw: &[u8], options: &NormalizeOptions) -> NormalizedEmail
             || c.split('\n').any(content::is_forward_marker)
     });
 
+    // Duplicates of single-instance headers, in the message header or a part (§4.2).
+    if problems.duplicate_header {
+        warnings.push("duplicate-header");
+    }
     if problems.charset_fallback {
         warnings.push("charset-fallback");
     }
     if problems.malformed_mime {
         warnings.push("malformed-mime");
+    }
+    if problems.body_truncated {
+        warnings.push("body-truncated");
     }
     if body.text.is_none() {
         warnings.push("opaque-body");
@@ -304,7 +317,7 @@ pub fn normalize_with(raw: &[u8], options: &NormalizeOptions) -> NormalizedEmail
         .collect();
 
     let (raw_full, raw_full_encoding) = encode_raw_full(raw);
-    NormalizedEmail {
+    Ok(NormalizedEmail {
         metadata: Metadata {
             from,
             sender: first_address("sender"),
@@ -366,7 +379,7 @@ pub fn normalize_with(raw: &[u8], options: &NormalizeOptions) -> NormalizedEmail
         },
         message_id,
         thread_id,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -378,7 +391,7 @@ mod tests {
             processed_at: Some("2026-12-15T00:00:00Z".into()),
             ..Default::default()
         };
-        serde_json::to_value(normalize_with(raw.as_bytes(), &options)).unwrap()
+        serde_json::to_value(normalize_with(raw.as_bytes(), &options).unwrap()).unwrap()
     }
 
     #[test]
@@ -462,6 +475,116 @@ mod tests {
         assert_eq!(encode_raw_full(b"a\0"), ("YQA=".to_string(), "base64"));
         let v = n("no headers at all, just words");
         assert_eq!(v["content"]["text"], "no headers at all, just words");
+    }
+
+    fn warnings(v: &serde_json::Value) -> Vec<String> {
+        serde_json::from_value(v["processing"]["warnings"].clone()).unwrap()
+    }
+
+    /// §4.3.2: a header section over the bound fails rather than yield identifiers.
+    #[test]
+    fn oversized_header_section_fails() {
+        let raw = format!(
+            "Message-ID: <a@example.com>\r\nSubject: {}\r\n\r\nbody",
+            "x".repeat(MAX_HEADER_BYTES)
+        );
+        let error = normalize(raw.as_bytes()).unwrap_err();
+        assert_eq!(error, NormalizeError::HeaderSectionTooLarge);
+        assert!(error.to_string().contains("header section"));
+        let many: String = (0..=MAX_HEADER_FIELDS)
+            .map(|i| format!("X-{i}: v\r\n"))
+            .collect();
+        let raw = format!("{many}Message-ID: <a@example.com>\r\n\r\nbody");
+        assert!(normalize(raw.as_bytes()).is_err());
+        let within: String = (0..MAX_HEADER_FIELDS - 1)
+            .map(|i| format!("X-{i}: v\r\n"))
+            .collect();
+        let raw = format!("{within}Message-ID: <a@example.com>\r\n\r\nbody");
+        assert_eq!(
+            normalize(raw.as_bytes()).unwrap().message_id,
+            "a@example.com"
+        );
+    }
+
+    /// §4.2: metadata.from is the first mailbox, null when there is none; rule 4 (§5.5)
+    /// hashes its addr-spec, or "" when there is none.
+    #[test]
+    fn from_is_the_first_mailbox() {
+        let tail = "Subject: Notice\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\n\r\nNotice.\r\n";
+        let empty = n(&format!("From: Undisclosed senders:;\r\n{tail}"));
+        assert_eq!(empty["metadata"]["from"], serde_json::Value::Null);
+        for from in [
+            "MAILER-DAEMON",
+            "Mailer <>",
+            "a@",
+            "Mail System <MAILER-DAEMON>",
+        ] {
+            let v = n(&format!("From: {from}\r\n{tail}"));
+            assert_eq!(v["metadata"]["from"], serde_json::Value::Null, "{from}");
+            assert_eq!(v["threadId"], empty["threadId"], "{from}");
+        }
+        let v = n(&format!(
+            "From: MAILER-DAEMON, Sam <Sam@Example.com>\r\n{tail}"
+        ));
+        assert_eq!(
+            v["metadata"]["from"],
+            serde_json::json!({"name": "Sam", "email": "Sam@Example.com"})
+        );
+        let plain = n(&format!("From: sam@example.com\r\n{tail}"));
+        assert_eq!(v["threadId"], plain["threadId"]);
+        assert_ne!(v["threadId"], empty["threadId"]);
+    }
+
+    /// §4.2, §4.3.2: duplicates in part headers and limits reach the warnings.
+    #[test]
+    fn part_duplicates_and_limits_are_warned() {
+        let v = n("Message-ID: <p@example.com>\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\
+                   Content-Transfer-Encoding: 7bit\r\nContent-Transfer-Encoding: base64\r\n\r\nhi\r\n--b--\r\n");
+        assert_eq!(v["content"]["text"], "hi");
+        assert_eq!(warnings(&v), ["duplicate-header"]);
+        let mut deep = String::from("Message-ID: <d@example.com>\r\n");
+        for i in 0..40 {
+            deep.push_str(&format!(
+                "Content-Type: multipart/mixed; boundary=q{i}\r\n\r\n--q{i}\r\n"
+            ));
+        }
+        deep.push_str("\r\nleaf\r\n");
+        for i in (0..40).rev() {
+            deep.push_str(&format!("--q{i}--\r\n"));
+        }
+        let v = n(&deep);
+        assert_eq!(v["messageId"], "d@example.com");
+        assert!(warnings(&v).contains(&"body-truncated".to_string()));
+        assert!(!warnings(&v).contains(&"malformed-mime".to_string()));
+    }
+
+    /// Inputs that once overflowed or could: a debug build (overflow checks on) must
+    /// normalise them without panicking.
+    #[test]
+    fn overflow_inputs_do_not_panic() {
+        let v = n("Message-ID: <d@example.com>\r\nDate: 2026-06-29T10:00:00.12345678901234567890Z\r\n\r\nx");
+        assert_eq!(v["metadata"]["date"], "2026-06-29T10:00:00Z");
+        assert_eq!(v["metadata"]["timestamp"], 1_782_727_200);
+        let long_fraction = format!(
+            "Message-ID: <d@example.com>\r\nDate: 2026-06-29T10:00:00.{}-01:30\r\n\r\nx",
+            "9".repeat(5000)
+        );
+        assert_eq!(
+            n(&long_fraction)["metadata"]["date"],
+            "2026-06-29T11:30:00Z"
+        );
+        for raw in [
+            "Date: 99999999999999999999 Jun 2026 10:00:00 +0000\r\n\r\nx",
+            "Date: 1 Jun 99999999999999999999 10:00:00 +0000\r\n\r\nx",
+            "Date: 1 Jun 2026 10:00:00 +99999999999999999999\r\n\r\nx",
+            "Content-Type: text/html\r\n\r\n&#99999999999999999999;&#x99999999999999999999;",
+            "Content-Type: text/plain\r\nContent-Disposition: inline; filename*99999999999999999999999=a\r\n\r\nx",
+            "Content-Type: text/plain; format=flowed\r\n\r\n>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\u{e9} \r\nx",
+            "Content-Type: text/plain\r\n\r\n\u{e9}\u{e9}[cid:\u{e9}@\u{e9}] On\u{e9}\r\nFrom:\u{e9}",
+            "Subject: =?utf-8?b?\u{e9}?= =?\u{e9}?q?\u{e9}?=\r\nFrom: \u{e9}<\u{e9}@example.com>\r\n\r\nx",
+        ] {
+            let _ = normalize(raw.as_bytes()).unwrap();
+        }
     }
 
     #[test]

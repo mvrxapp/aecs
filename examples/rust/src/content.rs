@@ -405,68 +405,70 @@ pub fn clean(text: &str) -> Cleaned {
 // ---------------------------------------------------------------------------------------
 // Invisible characters (§4.3.4).
 
-/// A code point that can start an emoji tag sequence: an approximation of the Unicode
-/// `Extended_Pictographic` property, which is enough for real tag sequences (flags).
-fn is_emoji_base(c: char) -> bool {
-    matches!(u32::from(c),
-        0x00A9 | 0x00AE | 0x203C | 0x2049 | 0x2122 | 0x2139 | 0x2194..=0x2199
-        | 0x21A9..=0x21AA | 0x231A..=0x231B | 0x2328 | 0x23CF | 0x23E9..=0x23F3
-        | 0x23F8..=0x23FA | 0x24C2 | 0x25AA..=0x25FE | 0x2600..=0x27BF | 0x2934..=0x2935
-        | 0x2B05..=0x2B55 | 0x3030 | 0x303D | 0x3297 | 0x3299 | 0x1F000..=0x1FAFF
-        | 0x1FC00..=0x1FFFD)
-}
-
-fn is_tag_spec(c: char) -> bool {
-    (0xE0020..=0xE007E).contains(&u32::from(c))
-}
-
 fn is_tag(c: char) -> bool {
     (0xE0000..=0xE007F).contains(&u32::from(c))
 }
 
-fn is_removable_control(c: char) -> bool {
+/// A tag character allowed inside an emoji tag sequence: tag digits and tag lowercase
+/// letters (U+E0030 to U+E0039, U+E0061 to U+E007A).
+fn is_tag_spec(c: char) -> bool {
+    matches!(u32::from(c), 0xE0030..=0xE0039 | 0xE0061..=0xE007A)
+}
+
+fn is_variation_selector(c: char) -> bool {
+    matches!(u32::from(c), 0xFE00..=0xFE0F | 0xE0100..=0xE01EF)
+}
+
+/// C0 controls except tab and LF, DEL, and C1 controls: removed (MUST).
+fn is_forbidden_control(c: char) -> bool {
+    matches!(u32::from(c), 0x00..=0x08 | 0x0B..=0x1F | 0x7F..=0x9F)
+}
+
+/// Bidirectional controls, U+200B, U+2060 and U+FEFF: removed (SHOULD).
+fn is_removable_format(c: char) -> bool {
     matches!(u32::from(c), 0x202A..=0x202E | 0x2066..=0x2069 | 0x200B | 0x2060 | 0xFEFF)
 }
 
-/// Remove Tag characters outside well-formed emoji tag sequences, bidirectional
-/// controls, U+200B, U+2060 and U+FEFF. U+200C and U+200D are kept.
+/// The length in chars of an emoji tag sequence starting at `chars[i]`, if one starts
+/// there: U+1F3F4, then 3 to 6 tag digits or tag lowercase letters, then U+E007F.
+fn tag_sequence_len(chars: &[char], i: usize) -> Option<usize> {
+    if chars.get(i) != Some(&'\u{1F3F4}') {
+        return None;
+    }
+    let specs = chars[i + 1..]
+        .iter()
+        .take(7)
+        .take_while(|&&c| is_tag_spec(c))
+        .count();
+    ((3..=6).contains(&specs) && chars.get(i + 1 + specs) == Some(&'\u{E007F}'))
+        .then_some(specs + 2)
+}
+
+/// The invisible-character rule (§4.3.4). Removes every Tag character outside an emoji
+/// tag sequence, C0 controls except tab and LF, DEL, C1 controls, and any variation
+/// selector that directly follows another (MUST); and bidirectional controls, U+200B,
+/// U+2060 and U+FEFF (SHOULD). U+200C and U+200D are kept.
 pub fn remove_invisible(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < chars.len() {
-        let c = chars[i];
-        if is_tag(c) {
-            // A well-formed sequence is base, optional FE0F or skin tone, one or more tag
-            // specs, then CANCEL TAG. Its tags were copied with the base, so a tag here
-            // is outside any sequence.
-            i += 1;
+        if let Some(len) = tag_sequence_len(&chars, i) {
+            out.extend(&chars[i..i + len]);
+            i += len;
             continue;
         }
-        if is_removable_control(c) {
-            i += 1;
+        let c = chars[i];
+        i += 1;
+        if is_tag(c) || is_forbidden_control(c) || is_removable_format(c) {
+            continue;
+        }
+        // Judged on the output, so that a selector left adjacent to another by a removal
+        // is collapsed too and the rule is idempotent.
+        if is_variation_selector(c) && out.chars().next_back().is_some_and(is_variation_selector) {
             continue;
         }
         out.push(c);
-        if is_emoji_base(c) {
-            let mut j = i + 1;
-            if chars
-                .get(j)
-                .is_some_and(|&m| m == '\u{FE0F}' || (0x1F3FB..=0x1F3FF).contains(&u32::from(m)))
-            {
-                j += 1;
-            }
-            let spec_start = j;
-            while chars.get(j).copied().is_some_and(is_tag_spec) {
-                j += 1;
-            }
-            if j > spec_start && chars.get(j) == Some(&'\u{E007F}') {
-                out.extend(&chars[i + 1..=j]);
-                i = j + 1;
-                continue;
-            }
-        }
-        i += 1;
     }
     out
 }
@@ -545,7 +547,15 @@ fn replace_cid_placeholders(line: &str) -> String {
             break;
         };
         let inner = &rest[start + 5..start + len];
-        let name = inner.split('@').next().unwrap_or("").trim();
+        // §4.3.4: the invisible-character rule already ran; `[`, `]`, CR and LF go too.
+        let name: String = inner
+            .split('@')
+            .next()
+            .unwrap_or("")
+            .chars()
+            .filter(|c| !matches!(c, '[' | ']' | '\r' | '\n'))
+            .collect();
+        let name = name.trim();
         out.push_str(&rest[..start]);
         if !name.is_empty() && !name.contains(char::is_whitespace) {
             out.push_str(&format!("[image: {name}]"));
@@ -802,6 +812,87 @@ mod tests {
         // A sequence without CANCEL TAG is not well formed: its tags go.
         assert_eq!(remove_invisible("\u{1F3F4}\u{E0067}x"), "\u{1F3F4}x");
         assert_eq!(cleaned("Hi\u{E0049}\u{E0047}."), "Hi.");
+    }
+
+    /// §4.3.4: only U+1F3F4, 3 to 6 tag digits or lowercase letters, then U+E007F is kept.
+    #[test]
+    fn tag_sequences_are_kept_only_in_the_flag_form() {
+        // A tag payload after another emoji is smuggled text, not a flag.
+        let smuggled = "\u{1F600}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F}";
+        assert_eq!(remove_invisible(smuggled), "\u{1F600}");
+        // Uppercase tag letters, tag spaces and other tag characters are not in the form.
+        assert_eq!(
+            remove_invisible("\u{1F3F4}\u{E0047}\u{E0042}\u{E0045}\u{E007F}"),
+            "\u{1F3F4}"
+        );
+        assert_eq!(
+            remove_invisible("\u{1F3F4}\u{E0067}\u{E0020}\u{E0062}\u{E007F}"),
+            "\u{1F3F4}"
+        );
+        // Two specs are too few, seven too many.
+        assert_eq!(
+            remove_invisible("\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}"),
+            "\u{1F3F4}"
+        );
+        let seven =
+            "\u{1F3F4}\u{E0061}\u{E0062}\u{E0063}\u{E0064}\u{E0065}\u{E0066}\u{E0067}\u{E007F}";
+        assert_eq!(remove_invisible(seven), "\u{1F3F4}");
+        // Three and six are both kept; digits count.
+        let three = "\u{1F3F4}\u{E0075}\u{E0073}\u{E0031}\u{E007F}";
+        assert_eq!(remove_invisible(three), three);
+        let six = "\u{1F3F4}\u{E0075}\u{E0073}\u{E0074}\u{E0078}\u{E0030}\u{E0039}\u{E007F}";
+        assert_eq!(remove_invisible(six), six);
+        // A selector between the black flag and its tags breaks the sequence.
+        assert_eq!(
+            remove_invisible("\u{1F3F4}\u{FE0F}\u{E0067}\u{E0062}\u{E0065}\u{E007F}"),
+            "\u{1F3F4}\u{FE0F}"
+        );
+        // A lone CANCEL TAG and the language tag go.
+        assert_eq!(remove_invisible("a\u{E007F}\u{E0001}\u{E0000}b"), "ab");
+    }
+
+    /// §4.3.4: C0 controls except tab and LF, DEL and C1 controls are removed.
+    #[test]
+    fn controls_are_removed() {
+        assert_eq!(
+            remove_invisible("a\u{0}b\u{1B}[31mc\u{7F}d\u{85}e\u{9F}f\rg\u{C}h"),
+            "ab[31mcdefgh"
+        );
+        assert_eq!(remove_invisible("a\tb\nc"), "a\tb\nc");
+        assert_eq!(cleaned("Hi\u{0}\u{1B} there"), "Hi there");
+    }
+
+    /// §4.3.4: a variation selector that follows another is removed; ZWJ and ZWNJ stay.
+    #[test]
+    fn stacked_variation_selectors_collapse() {
+        assert_eq!(
+            remove_invisible("\u{2764}\u{FE0F}\u{FE0F}\u{FE0E}x"),
+            "\u{2764}\u{FE0F}x"
+        );
+        assert_eq!(
+            remove_invisible("a\u{E0100}\u{E0101}\u{FE00}b\u{FE01}"),
+            "a\u{E0100}b\u{FE01}"
+        );
+        // A removal does not leave two selectors side by side.
+        assert_eq!(remove_invisible("a\u{FE0F}\u{200B}\u{FE0F}b"), "a\u{FE0F}b");
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(remove_invisible(family), family);
+        for s in [
+            "a\u{FE0F}\u{0}\u{FE0F}",
+            "\u{1F3F4}\u{0}\u{E0067}\u{E0062}\u{E0065}\u{E007F}",
+        ] {
+            let once = remove_invisible(s);
+            assert_eq!(remove_invisible(&once), once);
+        }
+    }
+
+    /// §4.3.4: the image placeholder's filename loses `[` and `]`.
+    #[test]
+    fn placeholder_filenames_lose_brackets() {
+        assert_eq!(
+            replace_cid_placeholders("[cid:a[b.png@example.com]"),
+            "[image: ab.png]"
+        );
     }
 
     #[test]

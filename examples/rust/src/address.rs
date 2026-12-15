@@ -99,10 +99,12 @@ fn display_text(raw: &str) -> (String, Option<String>) {
                 '(' => comment += 1,
                 ')' => {
                     comment -= 1;
-                    if comment == 0 && first_comment.is_none() {
-                        first_comment = Some(std::mem::take(&mut comment_text));
+                    if comment == 0 {
+                        if first_comment.is_none() {
+                            first_comment = Some(std::mem::take(&mut comment_text));
+                        }
+                        continue;
                     }
-                    continue;
                 }
                 _ => {}
             }
@@ -150,31 +152,80 @@ fn angle_range(mailbox: &str) -> Option<(usize, usize)> {
     None
 }
 
-fn parse_mailbox(mailbox: &str) -> Option<Address> {
-    let (email, name) = match angle_range(mailbox) {
-        Some((start, end)) => {
-            let mut email = mailbox[start + 1..end].trim();
-            // Obsolete route: <@a.example,@b.example:user@c.example>.
-            if email.starts_with('@') {
-                if let Some(colon) = email.rfind(':') {
-                    email = email[colon + 1..].trim();
-                }
+/// Remove comments outside quoted strings, keeping the quoted strings as written.
+fn remove_comments(entry: &str) -> String {
+    let mut out = String::with_capacity(entry.len());
+    let mut comment = 0usize;
+    let mut in_quote = false;
+    let mut escaped = false;
+    for c in entry.chars() {
+        if escaped {
+            escaped = false;
+            if comment == 0 {
+                out.push(c);
             }
-            let (name, _) = display_text(&mailbox[..start]);
-            (email.to_string(), Some(name))
+            continue;
+        }
+        if comment > 0 {
+            match c {
+                '\\' => escaped = true,
+                '(' => comment += 1,
+                ')' => comment -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '\\' if in_quote => escaped = true,
+            '"' => in_quote = !in_quote,
+            '(' if !in_quote => {
+                comment = 1;
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Whether an addr-spec is a mailbox (§4.2): no whitespace or control character, and an
+/// `@` with a character on each side.
+pub fn is_mailbox(addr_spec: &str) -> bool {
+    !addr_spec
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
+        && addr_spec
+            .char_indices()
+            .any(|(i, c)| c == '@' && i > 0 && i + 1 < addr_spec.len())
+}
+
+/// One entry of an address list (§4.2). Its addr-spec is the text inside its `<...>`,
+/// otherwise the entry with comments removed, trimmed. An entry whose addr-spec is not a
+/// mailbox is skipped.
+fn parse_mailbox(entry: &str) -> Option<Address> {
+    let (email, name) = match angle_range(entry) {
+        Some((start, end)) => {
+            let (name, _) = display_text(&entry[..start]);
+            (entry[start + 1..end].to_string(), Some(name))
         }
         None => {
-            let (email, comment) = display_text(mailbox);
-            (email.replace(' ', ""), comment)
+            let (_, comment) = display_text(entry);
+            (remove_comments(entry).trim().to_string(), comment)
         }
     };
-    if email.is_empty() {
+    if !is_mailbox(&email) {
         return None;
     }
     let name = name
         .map(|n| decode_words(&n).0.trim().to_string())
         .filter(|n| !n.is_empty());
     Some(Address { name, email })
+}
+
+/// The addr-spec of the first mailbox in a `From` value (§4.2, §5.5), if any.
+pub fn first_mailbox(value: &str) -> Option<Address> {
+    parse_address_list(value).into_iter().next()
 }
 
 /// Parse an address-list header value. Unparseable members are skipped.
@@ -210,7 +261,41 @@ mod tests {
             parse_address_list("=?UTF-8?B?UmVuw6ll?= <renee@x>"),
             vec![a(Some("Ren\u{e9}e"), "renee@x")]
         );
-        assert_eq!(parse_address_list("<@r.example:u@x>"), vec![a(None, "u@x")]);
+    }
+
+    /// §4.2: an entry is a mailbox only when its addr-spec has no whitespace or control
+    /// character and an `@` with a character on each side.
+    #[test]
+    fn entries_that_are_not_mailboxes_are_skipped() {
+        assert_eq!(first_mailbox("MAILER-DAEMON"), None);
+        assert_eq!(first_mailbox("Mail Delivery System <MAILER-DAEMON>"), None);
+        assert_eq!(first_mailbox("Mailer <>"), None);
+        assert_eq!(first_mailbox("a@"), None);
+        assert_eq!(first_mailbox("@example.com"), None);
+        assert_eq!(first_mailbox("bob @ example.com"), None);
+        assert_eq!(first_mailbox("<a\u{1}b@example.com>"), None);
+        // The first mailbox wins, skipping entries before it that are not mailboxes.
+        assert_eq!(
+            first_mailbox("MAILER-DAEMON, Sam <sam@example.com>, b@example.com"),
+            Some(a(Some("Sam"), "sam@example.com"))
+        );
+        // Commas inside quotes, comments and angle brackets do not split entries.
+        assert_eq!(
+            first_mailbox("\"x, y\" (c, d) <x@example.com>"),
+            Some(a(Some("x, y"), "x@example.com"))
+        );
+        // Without angle brackets, comments are removed and quoted strings stay.
+        assert_eq!(
+            first_mailbox(" \"j.d\"@example.com (J (D)) "),
+            Some(a(Some("J (D)"), "\"j.d\"@example.com"))
+        );
+        // The text inside the brackets is the addr-spec as written.
+        assert_eq!(
+            first_mailbox("<@relay.example.com:u@example.com>"),
+            Some(a(None, "@relay.example.com:u@example.com"))
+        );
+        assert_eq!(first_mailbox("A < a@example.com >"), None);
+        assert_eq!(first_mailbox("Undisclosed senders:;"), None);
     }
 
     #[test]

@@ -59,6 +59,10 @@ const BLOCK: &[&str] = &[
     "details",
 ];
 
+/// Deepest `<blockquote>` nesting written as `> ` prefixes. Deeper quotes keep this
+/// prefix, so a run of unclosed blockquotes cannot make the text grow quadratically.
+const MAX_QUOTE_DEPTH: usize = 32;
+
 struct Tag {
     name: String,
     end: bool,
@@ -205,6 +209,11 @@ impl Renderer {
         match name {
             "br" => self.newline(),
             "a" if !void => {
+                // An `<a>` inside an open `<a>` closes it first, as in browsers, so at
+                // most one anchor collects text and long runs of `<a>` stay linear.
+                if !self.anchors.is_empty() {
+                    self.end_tag("a");
+                }
                 let href = tag.attr("href").map(|h| h.trim().to_string());
                 self.anchors.push(Anchor {
                     href,
@@ -271,7 +280,7 @@ impl Renderer {
                 }
                 continue;
             }
-            out.push(format!("{}{line}", "> ".repeat(depth)));
+            out.push(format!("{}{line}", "> ".repeat(depth.min(MAX_QUOTE_DEPTH))));
         }
         while out.last().is_some_and(|l| l.is_empty()) {
             out.pop();
@@ -590,9 +599,16 @@ pub fn html_to_text(html: &str) -> HtmlText {
         };
         if rest.starts_with("<!--") {
             flush(&mut r, lt);
-            let close = html[lt + 4..]
-                .find("-->")
-                .map_or(html.len(), |p| lt + 4 + p + 3);
+            // `<!-->` and `<!--->` are empty comments, as browsers read them.
+            let close = if rest.starts_with("<!-->") {
+                lt + 5
+            } else if rest.starts_with("<!--->") {
+                lt + 6
+            } else {
+                html[lt + 4..]
+                    .find("-->")
+                    .map_or(html.len(), |p| lt + 4 + p + 3)
+            };
             i = close;
             text_start = close;
         } else if rest.starts_with("<!") || rest.starts_with("<?") {
@@ -604,7 +620,9 @@ pub fn html_to_text(html: &str) -> HtmlText {
             flush(&mut r, lt);
             i = after;
             text_start = after;
-            let raw = !tag.end && !tag.self_closing && RAW_TEXT.contains(&tag.name.as_str());
+            // `<script/>` does not close a raw-text element in HTML: its content up to
+            // the end tag is still script, so it is dropped like any other (§4.3.3).
+            let raw = !tag.end && RAW_TEXT.contains(&tag.name.as_str());
             r.tag(&tag);
             if raw {
                 // Skip to the matching end tag; its content is never text.
@@ -659,6 +677,39 @@ mod tests {
         );
         assert_eq!(out.text, "Shown\n\nhalf");
         assert!(out.hidden_content);
+    }
+
+    /// §4.3.3: script content is dropped; `<script/>` still opens a script element.
+    #[test]
+    fn self_closing_script_content_is_dropped() {
+        assert_eq!(
+            t("<p>Hi</p><script/>alert(1)</script><p>Bye</p>"),
+            "Hi\n\nBye"
+        );
+        assert_eq!(t("a<style/>p{}</style>b<title/>T</title>c"), "abc");
+        // An unclosed one runs to the end, as in browsers.
+        assert_eq!(t("<p>Hi</p><script/>never shown"), "Hi");
+    }
+
+    /// §4.3.3: comments are dropped; `<!-->` and `<!--->` are empty comments.
+    #[test]
+    fn abruptly_closed_comments_are_empty() {
+        assert_eq!(t("a<!-->b-->c"), "ab-->c");
+        assert_eq!(t("a<!--->b-->c"), "ab-->c");
+        assert_eq!(t("a<!---->b"), "ab");
+        assert_eq!(t("a<!-- x -->b"), "ab");
+    }
+
+    #[test]
+    fn nested_anchors_and_deep_quotes_stay_bounded() {
+        assert_eq!(
+            t("<a href=\"https://a.example/\">one<a href=\"https://b.example/\">two</a>"),
+            "one <https://a.example/>two <https://b.example/>"
+        );
+        let many = format!("{}x", "<a href=\"https://a.example/\">".repeat(50_000));
+        assert!(t(&many).starts_with("<https://a.example/>"));
+        let deep = format!("{}x", "<blockquote>".repeat(10_000));
+        assert_eq!(t(&deep), format!("{}x", "> ".repeat(MAX_QUOTE_DEPTH)));
     }
 
     #[test]

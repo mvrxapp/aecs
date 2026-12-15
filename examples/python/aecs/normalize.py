@@ -1,7 +1,9 @@
 """``normalize(raw) -> NormalizedEmail`` (AECS-1 §3, §4).
 
-The function never raises for malformed input: whatever it cannot determine is left out or
-``null``, and every fallback is recorded in ``processing.warnings``.
+Whatever the function cannot determine is left out or ``null``, and every fallback is
+recorded in ``processing.warnings``. It raises only :class:`HeaderLimitError`, when the
+message's own header section is past its limits: §4.3.2 requires failing rather than deriving
+identifiers from a truncated header section.
 """
 
 from __future__ import annotations
@@ -11,26 +13,24 @@ import difflib
 import hashlib
 import re
 from email import errors as email_errors
-from email import policy
 from email.message import Message
 from email.parser import BytesParser
-from email.utils import getaddresses
+from email.utils import collapse_rfc2231_value
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import __version__, charsets
+from . import __version__, charsets, mimescan
+from .addresses import address_list
 from .content import DEFAULT_FOR_AI_LIMIT, clean_text, derive_for_ai, is_forward
 from .dates import format_instant, now_instant, parse_date
-from .headers import WHITE_SPACE, decode_words, first_fields, fix_surrogates, header_fields, unfold
+from .headers import (WHITE_SPACE, HeaderLimitError, decode_words, first_fields, fix_surrogates,
+                      header_fields, unfold)
 from .htmltext import html_to_text
 from .threads import extract_ids, synthetic_message_id, thread_id, valid_message_id
 
 SPEC_VERSION = "1.2"
 PRODUCER = {"name": "aecs-python-example", "version": __version__}
-SINGLE_INSTANCE = ("from", "sender", "reply-to", "to", "cc", "bcc", "subject", "date",
-                   "message-id", "in-reply-to", "references", "mime-version", "content-type",
-                   "content-transfer-encoding", "content-disposition")
-_MASK = "\U000F0000"  # stands in for "=?" while an address list is parsed (§4.2)
-MAX_DEPTH = 64  # MIME nesting deeper than this is treated as malformed
+SINGLE_INSTANCE = mimescan.SINGLE_INSTANCE
+MAX_DEPTH = mimescan.MAX_DEPTH  # mimescan cuts deeper nesting before the walk sees it
 INTERNAL_ERROR = "x_aecspy_internal-error"
 
 JSON = Dict[str, Any]
@@ -51,16 +51,21 @@ def normalize(raw: Any, *, received_at: Optional[str] = None,
     """Normalise one RFC 5322 message given as octets.
 
     ``received_at`` is the transport's receipt time (§6.2) as a §6 instant or epoch
-    seconds; it is never derived from ``Date``. ``max_body_bytes`` stops reading the message
-    at that many octets (``body-truncated``); ``rawFull`` and the synthetic ID still cover
-    every octet.
+    seconds; it is never derived from ``Date``. ``max_body_bytes`` stops reading the body
+    after that many octets past the header section (``body-truncated``); the header section
+    is always read whole, and ``rawFull`` and the synthetic ID still cover every octet.
+
+    Raises :class:`HeaderLimitError` when the header section passes
+    ``headers.MAX_HEADER_BYTES`` or ``headers.MAX_HEADER_FIELDS`` (§4.3.2).
     """
     octets = _as_bytes(raw)
     warnings = _Warnings()
     try:
         email = _normalize(octets, warnings, received_at, for_ai_limit, max_body_bytes,
                            processed_at)
-    except Exception:  # noqa: BLE001 - the contract is a best-effort object, never an exception
+    except HeaderLimitError:
+        raise
+    except Exception:  # noqa: BLE001 - past the header limits, a best-effort object
         warnings.add("malformed-mime")
         warnings.add(INTERNAL_ERROR)
         email = _minimal(octets, warnings, processed_at)
@@ -111,7 +116,7 @@ def _minimal(octets: bytes, warnings: _Warnings, processed_at: Optional[str]) ->
     subject = from_address = None
     try:
         subject = _subject(first.get("subject"), warnings)
-        found = _address_list(first.get("from"))
+        found = address_list(first.get("from"))
         from_address = found[0] if found else None
     except Exception:  # noqa: BLE001
         pass
@@ -144,41 +149,6 @@ def _subject(value: Optional[str], warnings: _Warnings) -> Optional[str]:
     return text
 
 
-def _address(display: Optional[str], addr_spec: Optional[str]) -> Optional[JSON]:
-    email = (addr_spec or "").replace(_MASK, "=?").strip()
-    if not email:
-        return None
-    name, _ = decode_words((display or "").replace(_MASK, "=?").strip())
-    return {"name": name.strip() or None, "email": email}
-
-
-def _address_list(value: Optional[str]) -> List[JSON]:
-    """Every mailbox in an address field, groups flattened.
-
-    Encoded words are masked while the list is parsed, so they are never decoded inside an
-    addr-spec and decoded text never supplies a delimiter; display names are decoded after.
-    """
-    if value is None or not value.strip(WHITE_SPACE):
-        return []
-    masked = value if _MASK in value else value.replace("=?", _MASK)
-    found: List[JSON] = []
-    try:
-        header = policy.default.header_factory("to", masked)
-        for item in header.addresses:  # groups are flattened by the header registry
-            address = _address(item.display_name, item.addr_spec)
-            if address:
-                found.append(address)
-        if found:
-            return found
-    except Exception:  # noqa: BLE001
-        found = []
-    for display, addr in getaddresses([masked]):
-        address = _address(display, addr)
-        if address:
-            found.append(address)
-    return found
-
-
 def _auto_submitted(value: Optional[str]) -> Optional[str]:
     if value is None:
         return None
@@ -195,7 +165,8 @@ def _list_id(value: Optional[str]) -> Optional[str]:
 # --- MIME walk (§4.3.2) -------------------------------------------------------------------
 
 class _Body:
-    def __init__(self) -> None:
+    def __init__(self, cut: frozenset = frozenset()) -> None:
+        self.cut = cut  # boundaries of multiparts that a limit closed early (mimescan)
         self.leaves: List[Tuple[str, str]] = []  # ("plain" | "html", decoded text)
         self.html: Optional[str] = None  # first selected text/html leaf
         self.alternative_html: Optional[str] = None
@@ -203,22 +174,35 @@ class _Body:
         self.attachments: List[Message] = []
 
 
+def _cached(part: Message, key: str, compute):
+    """Parameter parsing is linear in the field, so each value is computed once per part."""
+    cache = part.__dict__.setdefault("_aecs_cache", {})
+    if key not in cache:
+        cache[key] = compute()
+    return cache[key]
+
+
 def _content_type(part: Message) -> str:
-    try:
-        return part.get_content_type().lower()
-    except Exception:  # noqa: BLE001
-        return "application/octet-stream"
+    def compute() -> str:
+        try:
+            return part.get_content_type().lower()
+        except Exception:  # noqa: BLE001
+            return "application/octet-stream"
+    return _cached(part, "type", compute)
 
 
 def _filename(part: Message) -> str:
-    try:
-        name = part.get_filename()
-    except Exception:  # noqa: BLE001
-        name = None
-    if not name:
-        return ""
-    text, _ = fix_surrogates(str(name))
-    return text
+    def compute() -> str:
+        try:
+            name = part.get_filename()
+        except Exception:  # noqa: BLE001
+            name = None
+        if not name:
+            return ""
+        text, _ = fix_surrogates(str(name))
+        text, _ = decode_words(text)  # RFC 2047 inside the parameter, as senders write it
+        return text
+    return _cached(part, "filename", compute)
 
 
 def _disposition(part: Message) -> Optional[str]:
@@ -259,13 +243,20 @@ def _decode_leaf(part: Message, warnings: _Warnings) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if _content_type(part) == "text/plain":
         try:
-            flowed = (part.get_param("format") or "").lower() == "flowed"
-            delsp = (part.get_param("delsp") or "").lower() == "yes"
+            flowed = _param(part, "format") == "flowed"
+            delsp = _param(part, "delsp") == "yes"
         except Exception:  # noqa: BLE001
             flowed = delsp = False
         if flowed:
             text = unflow(text, delsp)
     return text
+
+
+def _param(part: Message, name: str) -> str:
+    value = part.get_param(name)
+    if value is None:
+        return ""
+    return str(collapse_rfc2231_value(value)).strip().lower()
 
 
 def unflow(text: str, delsp: bool = False) -> str:
@@ -315,14 +306,15 @@ def _walk(part: Message, body: _Body, warnings: _Warnings, depth: int = 0,
           selected: bool = True) -> None:
     ctype = _content_type(part)
     if depth > MAX_DEPTH:
-        warnings.add("malformed-mime")
-        body.attachments.append(part)
+        warnings.add("body-truncated")  # a depth limit dropped this part (§4.3.2)
         return
     if ctype.startswith("message/"):
         body.attachments.append(part)  # not descended into
         return
     if ctype.startswith("multipart/"):
         children = _children(part)
+        if not children and _cut_short(part, body.cut):
+            return  # a limit dropped every part of it: body-truncated is already recorded
         if not part.is_multipart() or not children:
             warnings.add("malformed-mime")
             body.attachments.append(part)
@@ -362,7 +354,19 @@ def _walk(part: Message, body: _Body, warnings: _Warnings, depth: int = 0,
     body.attachments.append(part)
 
 
-def _collect_defects(message: Message, warnings: _Warnings) -> None:
+def _cut_short(part: Message, cut: frozenset) -> bool:
+    """A multipart that a limit closed before its first part (§4.3.2): truncated content,
+    not malformed structure."""
+    if not cut:
+        return False
+    try:
+        boundary = part.get_boundary()
+    except Exception:  # noqa: BLE001
+        return False
+    return boundary is not None and boundary.encode("utf-8", errors="surrogateescape") in cut
+
+
+def _collect_defects(message: Message, warnings: _Warnings, cut: frozenset) -> None:
     try:
         parts = list(message.walk())
     except Exception:  # noqa: BLE001
@@ -370,9 +374,14 @@ def _collect_defects(message: Message, warnings: _Warnings) -> None:
         return
     for part in parts:
         for defect in getattr(part, "defects", []):
-            if not isinstance(defect, email_errors.HeaderDefect):
-                warnings.add("malformed-mime")
-                return
+            if isinstance(defect, email_errors.HeaderDefect):
+                continue
+            if isinstance(defect, (email_errors.StartBoundaryNotFoundDefect,
+                                   email_errors.MultipartInvariantViolationDefect)) \
+                    and _cut_short(part, cut):
+                continue  # a limit closed it before its first part
+            warnings.add("malformed-mime")
+            return
 
 
 def _part_size(part: Message) -> int:
@@ -382,7 +391,7 @@ def _part_size(part: Message) -> int:
             payload = part.get_payload(decode=True)
             return len(payload) if isinstance(payload, bytes) else 0
         # Containers keep their serialised body: approximately the octets received.
-        serialised = part.as_bytes(policy=policy.default.clone(linesep="\r\n"))
+        serialised = part.as_bytes(policy=mimescan.POLICY.clone(linesep="\r\n"))
         return len(re.split(rb"\r\n\r\n", serialised, maxsplit=1)[-1])
     except Exception:  # noqa: BLE001
         return 0
@@ -424,21 +433,28 @@ def _mismatch(plain: str, html_text: str) -> bool:
 def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limit: int,
                max_body_bytes: Optional[int], processed_at: Optional[str]) -> JSON:
     raw_full, raw_full_encoding = _raw_full(octets)
-    source = octets
-    if max_body_bytes is not None and 0 <= max_body_bytes < len(octets):
-        source = octets[:max_body_bytes]
-        warnings.add("body-truncated")
-    fields, body_start = header_fields(source)
+    # The header section is bounded first, in linear time; past a limit this raises.
+    fields, body_start = header_fields(octets)
     first = first_fields(fields)
     if any(fallback for _, _, fallback in fields):
         warnings.add("charset-fallback")
-    names = [name for name, _, _ in fields]
-    if any(names.count(name) > 1 for name in SINGLE_INSTANCE):
-        warnings.add("duplicate-header")
+    seen = set()
+    for name, _, _ in fields:
+        if name in SINGLE_INSTANCE and name in seen:
+            warnings.add("duplicate-header")
+        seen.add(name)
     # The email package ends a header line at a bare CR too; §4.2 does not, so hide bare CRs
     # in the header section from it. Only the MIME walk uses its view of the headers.
-    head = re.sub(rb"\r(?!\n)", b" ", source[:body_start])
-    message = BytesParser(policy=policy.default).parsebytes(head + source[body_start:])
+    source = re.sub(rb"\r(?!\n)", b" ", octets[:body_start]) + octets[body_start:]
+    # MIME part count, nesting and part header sections are bounded before the email
+    # package parses anything; content past a limit is dropped (body-truncated).
+    limit = None if max_body_bytes is None else body_start + max(0, int(max_body_bytes))
+    shape = mimescan.scan(source, limit)
+    if shape.truncated:
+        warnings.add("body-truncated")
+    if shape.duplicate:
+        warnings.add("duplicate-header")
+    message = BytesParser(policy=mimescan.POLICY).parsebytes(source[:shape.end] + shape.tail)
 
     own_id = valid_message_id(first.get("message-id"))
     message_id = own_id or synthetic_message_id(octets)
@@ -450,8 +466,8 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
     if raw_date is not None and date is None:
         warnings.add("date-unparseable")
 
-    from_list = _address_list(first.get("from"))
-    sender = _address_list(first.get("sender"))
+    from_list = address_list(first.get("from"))
+    sender = address_list(first.get("sender"))
     subject = _subject(first.get("subject"), warnings)
     raw_in_reply_to = first.get("in-reply-to")
     references = extract_ids(first.get("references"))
@@ -459,8 +475,8 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
     tid, source_rule = thread_id(own_id, raw_in_reply_to, references,
                                  from_list[0]["email"] if from_list else None, subject, date)
 
-    _collect_defects(message, warnings)
-    body = _Body()
+    _collect_defects(message, warnings, shape.closed)
+    body = _Body(shape.closed)
     _walk(message, body, warnings)
 
     text: Optional[str] = None
@@ -513,10 +529,10 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
         "metadata": {
             "from": from_list[0] if from_list else None,
             "sender": sender[0] if sender else None,
-            "replyTo": _address_list(first.get("reply-to")),
-            "to": _address_list(first.get("to")),
-            "cc": _address_list(first.get("cc")),
-            "bcc": _address_list(first.get("bcc")),
+            "replyTo": address_list(first.get("reply-to")),
+            "to": address_list(first.get("to")),
+            "cc": address_list(first.get("cc")),
+            "bcc": address_list(first.get("bcc")),
             "subject": subject,
             "date": date,
             "timestamp": timestamp,

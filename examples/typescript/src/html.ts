@@ -254,8 +254,15 @@ export function renderHtml(html: string): { text: string; hidden: boolean } {
     const next = html[lt + 1] ?? "";
     if (html.startsWith("<!--", lt)) {
       flushText(lt);
-      const close = html.indexOf("-->", lt + 4);
-      i = textStart = close < 0 ? length : close + 3;
+      // As in browsers, "<!-->" and "<!--->" are complete (empty) comments; otherwise the
+      // comment runs to the next "-->", or to the end of the document when there is none.
+      if (html.startsWith("<!-->", lt)) i = lt + 5;
+      else if (html.startsWith("<!--->", lt)) i = lt + 6;
+      else {
+        const close = html.indexOf("-->", lt + 4);
+        i = close < 0 ? length : close + 3;
+      }
+      textStart = i;
       continue;
     }
     if (next === "!" || next === "?") {

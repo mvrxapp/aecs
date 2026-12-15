@@ -28,22 +28,68 @@ export function htmlToText(html: string): string {
 
 // --- invisible characters (§4.3.4) --------------------------------------------------------
 
-const TAGS = /(\p{Extended_Pictographic}️?[\u{E0020}-\u{E007E}]+\u{E007F})|[\u{E0000}-\u{E007F}]/gu;
 /**
- * C0 controls except tab and LF, DEL, C1 controls, the Unicode Bidi_Control characters
- * (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) and the zero-width
- * U+200B, U+2060 and U+FEFF.
+ * Characters the SHOULD clause of AECS-1 §4.3.4 lists: the Unicode Bidi_Control characters
+ * (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) and the zero-width U+200B,
+ * U+2060 and U+FEFF.
  */
-const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F؜​‎‏‪-‮⁠⁦-⁩﻿]/g;
+const SHOULD_REMOVE = new Set([
+  0x061c, 0x200b, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0x2066, 0x2067, 0x2068, 0x2069,
+  0xfeff,
+]);
+const WAVING_BLACK_FLAG = 0x1f3f4;
+const CANCEL_TAG = 0xe007f;
+
+const isTag = (cp: number): boolean => cp >= 0xe0000 && cp <= 0xe007f;
+/** A tag spec character of an emoji tag sequence: TAG DIGIT ZERO..NINE or TAG LATIN SMALL LETTER A..Z. */
+const isTagSpec = (cp: number): boolean => (cp >= 0xe0030 && cp <= 0xe0039) || (cp >= 0xe0061 && cp <= 0xe007a);
+const isVariationSelector = (cp: number): boolean => (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef);
+/** C0 controls except tab and LF, DEL and C1 controls. */
+const isControl = (cp: number): boolean => (cp <= 0x1f && cp !== 0x09 && cp !== 0x0a) || (cp >= 0x7f && cp <= 0x9f);
 
 /**
- * Remove characters a human reader does not see (AECS-1 §4.3.4): Unicode Tag characters
- * outside a well-formed emoji tag sequence, control characters other than tab and LF,
- * bidirectional controls and zero-width characters. U+200C (ZWNJ) and U+200D (ZWJ) are
- * kept because scripts and emoji need them.
+ * Length, in code points, of the emoji tag sequence starting at `cps[i]` (U+1F3F4, then 3 to 6
+ * tag spec characters, then U+E007F), or 0 when there is none.
+ */
+function tagSequenceLength(cps: number[], i: number): number {
+  if (cps[i] !== WAVING_BLACK_FLAG) return 0;
+  let j = i + 1;
+  while (j < cps.length && j - i - 1 < 7 && isTagSpec(cps[j]!)) j++;
+  const specs = j - i - 1;
+  return specs >= 3 && specs <= 6 && cps[j] === CANCEL_TAG ? j - i + 1 : 0;
+}
+
+/**
+ * The invisible-character rule (AECS-1 §4.3.4). Removes every Unicode Tag character outside an
+ * emoji tag sequence (U+1F3F4, 3 to 6 of U+E0030-U+E0039 or U+E0061-U+E007A, U+E007F, kept
+ * whole); C0 controls except tab and LF, DEL and C1 controls; every variation selector that
+ * directly follows another, so at most one follows a base character; and, as the rule
+ * recommends, bidirectional controls, U+200B, U+2060 and U+FEFF. U+200C (ZWNJ) and U+200D
+ * (ZWJ) are kept because scripts and emoji need them.
+ *
+ * "Follows" is judged on the output, so a selector stays after its base only once even when a
+ * removed character sat between two selectors.
  */
 export function removeInvisibleCharacters(value: string): string {
-  return value.replace(TAGS, (match, sequence: string | undefined) => (sequence ? match : "")).replace(INVISIBLE, "");
+  const cps = Array.from(value, (ch) => ch.codePointAt(0)!);
+  let out = "";
+  let lastWasSelector = false;
+  for (let i = 0; i < cps.length; i++) {
+    const cp = cps[i]!;
+    const sequence = tagSequenceLength(cps, i);
+    if (sequence) {
+      for (let k = i; k < i + sequence; k++) out += String.fromCodePoint(cps[k]!);
+      i += sequence - 1;
+      lastWasSelector = false;
+      continue;
+    }
+    if (isTag(cp) || isControl(cp) || SHOULD_REMOVE.has(cp)) continue;
+    const selector = isVariationSelector(cp);
+    if (selector && lastWasSelector) continue;
+    lastWasSelector = selector;
+    out += String.fromCodePoint(cp);
+  }
+  return out;
 }
 
 // --- line patterns (§4.3.1) ------------------------------------------------------------------
@@ -391,8 +437,10 @@ export function truncateCodePoints(value: string, maxChars: number): { forAI: st
   const budget = Math.max(0, maxChars - marker.length);
   const headLength = Math.ceil(budget * 0.75);
   const tailLength = budget - headLength;
-  const head = points.slice(0, headLength).join("").trimEnd();
-  const tail = tailLength > 0 ? points.slice(points.length - tailLength).join("").trimStart() : "";
+  // A cut can split an emoji tag sequence; the rule is applied again to each side so the
+  // Tag characters of a broken sequence are removed (AECS-1 §4.3.4).
+  const head = removeInvisibleCharacters(points.slice(0, headLength).join("")).trimEnd();
+  const tail = tailLength > 0 ? removeInvisibleCharacters(points.slice(points.length - tailLength).join("")).trimStart() : "";
   if (!tail) return { forAI: head ? `${head}\n${TRUNCATION_MARKER}` : TRUNCATION_MARKER, truncated: true };
   return { forAI: head ? `${head}${marker}${tail}` : `${TRUNCATION_MARKER}\n${tail}`, truncated: true };
 }

@@ -3,8 +3,10 @@ import { buildAttachmentContext } from "./attachments.js";
 import { buildSegments, cleanBody, type CleanResult, deriveForAI, makeForAI, removeInvisibleCharacters } from "./content.js";
 import { renderHtml } from "./html.js";
 import {
+  HeaderLimitError,
   type MimePart,
   Warnings,
+  checkDuplicateHeaders,
   decodeEncodedWords,
   decodedBody,
   filenameOf,
@@ -48,16 +50,14 @@ const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
 /** Non-registered warning: an internal error was caught and a minimal object returned. */
 const INTERNAL_ERROR = "x_aecsts_internal-error";
 
-const SINGLE_HEADERS = [
-  "from", "sender", "reply-to", "to", "cc", "bcc", "subject", "date", "message-id", "in-reply-to", "references",
-];
-
 /**
  * Normalise one RFC 5322 message into a NormalizedEmail (AECS-1 §3, §4).
  *
  * Malformed or hostile input never throws: what cannot be determined is left null and each
- * fallback is recorded in processing.warnings. Only a stream longer than maxBodyBytes, or a
- * failing user callback (cleaner, threadIdResolver), rejects.
+ * fallback is recorded in processing.warnings. It rejects only for a stream longer than
+ * maxBodyBytes, a failing user callback (cleaner, threadIdResolver), or a top-level header
+ * section past MAX_HEADER_BYTES or MAX_HEADER_FIELDS (HeaderLimitError): AECS-1 §4.3.2 says to
+ * fail rather than derive messageId, threadId or metadata.date from a truncated header section.
  */
 export async function parse(source: EmailSource, options: ParseOptions = {}): Promise<ParsedEmail> {
   const raw = await sourceToBytes(source, options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES);
@@ -67,6 +67,7 @@ export async function parse(source: EmailSource, options: ParseOptions = {}): Pr
     built = await build(raw, options, warnings);
   } catch (error) {
     if (error instanceof CallbackError) throw error.cause;
+    if (error instanceof HeaderLimitError) throw error;
     warnings.add("malformed-mime");
     warnings.add(INTERNAL_ERROR);
     built = await minimal(raw, options, warnings);
@@ -118,14 +119,9 @@ class CallbackError extends Error {
 }
 
 async function build(raw: Uint8Array, options: ParseOptions, warnings: Warnings): Promise<Built> {
+  // parseMime adds duplicate-header for the message header and every MIME part header.
   const root = parseMime(raw, warnings);
   const headers = root.headers;
-  for (const name of SINGLE_HEADERS) {
-    if (headers.filter((field) => field.name === name).length > 1) {
-      warnings.add("duplicate-header");
-      break;
-    }
-  }
   const header = (name: string) => firstHeader(headers, name);
 
   const ownMessageId = validMessageId(header("message-id"));
@@ -134,7 +130,7 @@ async function build(raw: Uint8Array, options: ParseOptions, warnings: Warnings)
   const date = normalizeDate(header("date"));
   if (header("date") !== null && date.date === null) warnings.add("date-unparseable");
 
-  const from = addresses(header("from"))[0] ?? null;
+  const from = firstMailbox(header("from"), warnings);
   const subject = decodedHeader(header("subject"), warnings);
   const references = extractMessageIds(header("references"));
   const inReplyToIds = extractMessageIds(header("in-reply-to"));
@@ -244,10 +240,12 @@ async function build(raw: Uint8Array, options: ParseOptions, warnings: Warnings)
 async function minimal(raw: Uint8Array, options: ParseOptions, warnings: Warnings): Promise<Built> {
   let headers: ReturnType<typeof parseHeaderBlock>["headers"] = [];
   try {
-    headers = parseHeaderBlock(raw, 0, raw.length, new Warnings()).headers;
-  } catch {
+    headers = parseHeaderBlock(raw, 0, raw.length, new Warnings(), true).headers;
+  } catch (error) {
+    if (error instanceof HeaderLimitError) throw error;
     headers = [];
   }
+  checkDuplicateHeaders(headers, warnings);
   const header = (name: string) => firstHeader(headers, name);
   const ownMessageId = validMessageId(header("message-id"));
   const messageId = ownMessageId ?? (await generatedMessageId(raw));
@@ -257,7 +255,7 @@ async function minimal(raw: Uint8Array, options: ParseOptions, warnings: Warning
   let from: Address | null = null;
   let subject: string | null = null;
   try {
-    from = addresses(header("from"))[0] ?? null;
+    from = firstMailbox(header("from"), warnings);
     subject = decodedHeader(header("subject"), warnings);
   } catch {
     // Leave them null.
@@ -350,6 +348,109 @@ function isForward(cleaned: CleanResult): boolean {
 function decodedHeader(value: string | null, warnings: Warnings): string | null {
   if (value === null) return null;
   return trimWhiteSpace(decodeEncodedWords(trimWhiteSpace(value), warnings));
+}
+
+/**
+ * `metadata.from`: the first mailbox in a `From` value (AECS-1 §4.2), or null.
+ *
+ * Entries are split on commas outside quoted strings, comments and angle brackets. An entry's
+ * addr-spec is the text inside its `<...>`, otherwise the entry with comments removed,
+ * trimmed. It is a mailbox only if it has no whitespace or control character and an `@` with a
+ * character on each side; other entries are skipped. The rule 4 thread hash uses this address
+ * (§5.5), so it is exact and deliberately simple: `MAILER-DAEMON`, `Mailer <>` and `a@` hold no
+ * mailbox. `name` is the display name before the `<`, unquoted and decoded, or null.
+ */
+export function firstMailbox(value: string | null, warnings?: Warnings): Address | null {
+  if (value === null) return null;
+  for (const entry of splitEntries(value)) {
+    const email = entry.angle ?? trimWhiteSpace(entry.outside);
+    if (!isMailbox(email)) continue;
+    let name: string | null = null;
+    if (entry.angle !== null) {
+      const display = decodeEncodedWords(trimWhiteSpace(entry.display), warnings);
+      name = trimWhiteSpace(display.replace(/[\r\n]+/g, "")) || null;
+    }
+    return { name, email };
+  }
+  return null;
+}
+
+/** No White_Space or Cc character, and an `@` with a character on each side. */
+function isMailbox(value: string): boolean {
+  if (/[\p{White_Space}\p{Cc}]/u.test(value)) return false;
+  for (let at = value.indexOf("@"); at >= 0; at = value.indexOf("@", at + 1)) {
+    if (at > 0 && at < value.length - 1) return true;
+  }
+  return false;
+}
+
+interface FromEntry {
+  /** Text inside the entry's first `<...>` outside quotes and comments, or null. */
+  angle: string | null;
+  /** The entry with comments removed (quoted strings kept as written). */
+  outside: string;
+  /** Text before the `<`, comments removed, quoted strings unquoted. */
+  display: string;
+}
+
+/** Split a From value into entries on commas outside quoted strings, comments and `<...>`. */
+function splitEntries(value: string): FromEntry[] {
+  const entries: FromEntry[] = [];
+  let entry: FromEntry & { inAngle: boolean; angleText: string; closed: boolean } = fresh();
+  function fresh() {
+    return { angle: null, outside: "", display: "", inAngle: false, angleText: "", closed: false };
+  }
+  const finish = () => {
+    entries.push({ angle: entry.closed ? entry.angleText : null, outside: entry.outside, display: entry.display });
+    entry = fresh();
+  };
+  let quoted = false;
+  let comment = 0;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]!;
+    if (entry.inAngle) {
+      // Inside <...>: everything up to the next ">" is the addr-spec, a comma included.
+      // A later <...> in the same entry does not replace the first.
+      if (ch === ">") {
+        entry.inAngle = false;
+        entry.closed = true;
+      } else if (!entry.closed) entry.angleText += ch;
+      entry.outside += ch;
+      continue;
+    }
+    if (quoted) {
+      if (ch === "\\" && i + 1 < value.length) {
+        entry.outside += ch + value[i + 1];
+        if (!entry.closed) entry.display += value[i + 1];
+        i++;
+        continue;
+      }
+      entry.outside += ch;
+      if (ch === '"') quoted = false;
+      else if (!entry.closed) entry.display += ch;
+      continue;
+    }
+    if (comment) {
+      if (ch === "\\") i++;
+      else if (ch === "(") comment++;
+      else if (ch === ")") comment--;
+      continue;
+    }
+    if (ch === '"') {
+      quoted = true;
+      entry.outside += ch;
+    } else if (ch === "(") comment = 1;
+    else if (ch === ",") finish();
+    else if (ch === "<") {
+      entry.inAngle = true;
+      entry.outside += ch;
+    } else {
+      entry.outside += ch;
+      if (!entry.closed) entry.display += ch;
+    }
+  }
+  finish();
+  return entries;
 }
 
 /** Most mailboxes read from one address header. */

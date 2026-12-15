@@ -2,6 +2,8 @@
 //! driver answers bad requests with an error line instead of exiting.
 
 use std::io::Write;
+
+use base64::Engine as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -53,6 +55,15 @@ fn driver_answers_every_line() {
         .stdout(Stdio::piped())
         .spawn()
         .expect("driver starts");
+    // DRIVER.md: a normalize failure (here an over-large header section, §4.3.2) is an
+    // error line, never an object with identifiers from a truncated section.
+    let oversized = format!(
+        r#"{{"op":"normalize","rawBase64":"{}"}}"#,
+        base64::engine::general_purpose::STANDARD.encode(format!(
+            "Message-ID: <a@example.com>\r\nSubject: {}\r\n\r\nbody",
+            "x".repeat(300_000)
+        ))
+    );
     let requests = [
         "not json",
         r#"{"op":"nope"}"#,
@@ -63,6 +74,9 @@ fn driver_answers_every_line() {
         r#"{"op":"threadId","references":[null, 3, "<a@b>"]}"#,
         r#"{"op":"clean","text":"> only quoted"}"#,
         r#"{"op":"normalize","rawBase64":""}"#,
+        &oversized,
+        r#"{"op":"threadId","from":"MAILER-DAEMON","subject":"Notice","date":"Mon, 29 Jun 2026 09:15:00 +0800"}"#,
+        r#"{"op":"threadId","from":"Undisclosed senders:;","subject":"Notice","date":"Mon, 29 Jun 2026 09:15:00 +0800"}"#,
     ];
     {
         let stdin = child.stdin.as_mut().unwrap();
@@ -94,4 +108,13 @@ fn driver_answers_every_line() {
         .as_str()
         .unwrap()
         .starts_with("generated-"));
+    assert!(lines[9]["error"].is_string());
+    assert!(lines[9].get("email").is_none());
+    // §4.2, §5.5: no mailbox in From hashes as "" (the from-no-mailbox fixture's value).
+    assert_eq!(lines[10]["threadIdSource"], "fallback");
+    assert_eq!(lines[10]["threadId"], lines[11]["threadId"]);
+    assert_eq!(
+        lines[11]["threadId"],
+        "0206841e74bc1a87fd06b347dfeaac3ff58d6971c710f910f5236a975bf04cb2"
+    );
 }

@@ -27,18 +27,30 @@ Line = Tuple[str, str]  # (text, kind)
 
 # --- invisible characters (§4.3.4) --------------------------------------------------
 
-_EMOJI_BASE = "©® -⯿〰〽㊗㊙\U0001F000-\U0001FAFF"
+# Tag characters are kept only in an emoji tag sequence: U+1F3F4, 3 to 6 tag digits or
+# lowercase tag letters, then CANCEL TAG (U+E007F). Every other Tag character goes.
 _TAGS = re.compile(
-    rf"(?P<sequence>[{_EMOJI_BASE}]️?[\U000E0020-\U000E007E]+\U000E007F)|[\U000E0000-\U000E007F]"
+    "(?P<sequence>\U0001F3F4[\U000E0030-\U000E0039\U000E0061-\U000E007A]{3,6}\U000E007F)"
+    "|[\U000E0000-\U000E007F]"
 )
-_INVISIBLE = re.compile("[‪-‮⁦-⁩​⁠﻿]")
+# C0 controls except tab and LF, DEL and C1 controls (MUST).
+_CONTROLS = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+# A variation selector that directly follows another one (MUST): at most one per base.
+_SELECTOR = "\ufe00-\ufe0f\U000E0100-\U000E01EF"
+_SELECTOR_RUN = re.compile(f"([{_SELECTOR}])[{_SELECTOR}]+")
+# Bidirectional controls, U+200B, U+2060 and U+FEFF (SHOULD).
+_INVISIBLE = re.compile("[\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]")
 
 
 def remove_invisible(value: str) -> str:
-    """Remove Tag characters outside well-formed emoji tag sequences (MUST), bidirectional
-    controls, U+200B, U+2060 and U+FEFF (SHOULD). U+200C and U+200D are kept."""
+    """Apply the invisible-character rule (§4.3.4). U+200C and U+200D are kept.
+
+    Removals come first, so a variation selector run that they expose is collapsed too.
+    Each step is one regular-expression pass, linear in the length of ``value``.
+    """
     value = _TAGS.sub(lambda match: match.group("sequence") or "", value)
-    return _INVISIBLE.sub("", value)
+    value = _INVISIBLE.sub("", _CONTROLS.sub("", value))
+    return _SELECTOR_RUN.sub(r"\1", value)
 
 
 # --- line patterns (§4.3.1) ----------------------------------------------------------

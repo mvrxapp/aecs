@@ -11,12 +11,15 @@ crate is MIT licensed and not published to crates.io (`publish = false`).
 
 ## What it does
 
-`normalize(raw: &[u8]) -> NormalizedEmail` turns the octets of one RFC 5322 message into a
-`NormalizedEmail` that serialises to JSON with serde. It never panics and never fails on
-malformed input; problems become `processing.warnings`.
+`normalize(raw: &[u8]) -> Result<NormalizedEmail, NormalizeError>` turns the octets of one
+RFC 5322 message into a `NormalizedEmail` that serialises to JSON with serde. It never
+panics. It fails only when the message header section is over the header-size bound
+(§4.3.2), because identifiers must not come from a truncated header section; every other
+problem, malformed input included, becomes a `processing.warnings` entry.
 
 | Module | Covers |
 |---|---|
+| `address` | Address lists, group syntax and which entries are mailboxes (§4.2) |
 | `threading` | Message-ID validity and extraction, `threadId` and `threadIdSource`, the fallback hash, synthetic IDs (§4.1.1, §5) |
 | `dates` | The §6.1 `Date` grammar, including two- and three-digit years and negative timestamps |
 | `mime` | Header fields, encoded words, RFC 2231 parameters, transfer and charset decoding, body selection (§4.2, §4.3.2) |
@@ -35,13 +38,17 @@ use aecs_example::normalize;
 
 let raw = b"From: Sam <sam@example.com>\r\nMessage-ID: <r2@example.com>\r\n\
             In-Reply-To: <r1@example.com>\r\n\r\nSee you there\r\n";
-let email = normalize(raw);
+let email = normalize(raw).expect("the header section is within bounds");
 assert_eq!(email.thread_id, "r1@example.com");
 println!("{}", serde_json::to_string_pretty(&email).unwrap());
 ```
 
 `normalize_with` takes `NormalizeOptions`: the `forAI` limit in code points (8,000 by
-default; AECS-1 sets none), a fixed `processedAt`, and `receivedAt` from your transport.
+default and at least 64; AECS-1 sets none), a fixed `processedAt`, and `receivedAt` from
+your transport.
+
+The conformance driver answers a failed `normalize` with an `error` line, as
+[DRIVER.md](../../specs/conformance/DRIVER.md) asks.
 
 ## Run the checks
 
@@ -50,6 +57,7 @@ From the repository root, with Rust 1.88 or later and Node 22 (for the runner):
 ```bash
 cargo test --manifest-path examples/rust/Cargo.toml     # unit, conformance and robustness tests
 cargo clippy --manifest-path examples/rust/Cargo.toml --all-targets -- -D warnings
+cargo fmt --manifest-path examples/rust/Cargo.toml --check
 ```
 
 `cargo test` builds the `aecs-driver` binary and runs the repository's conformance runner
@@ -70,8 +78,9 @@ headers, NULs, duplicate and missing headers) through `normalize`, the date pars
 and the HTML renderer. Nothing may panic, a second run must give the same output, and the
 invariants AECS-1 states must hold (octet-faithful `rawFull`, a valid or synthetic
 `messageId`, a non-empty `clean` for a non-empty body, `segments` that rebuild `clean`,
-`forAI` within its limit). They are seeded and deterministic. Run them longer with
-`AECS_FUZZ_ITERATIONS=200000 cargo test --release --test robustness`.
+`forAI` within its limit), and a header section over the bound must fail rather than yield
+identifiers. They are seeded and deterministic. Run them longer with
+`AECS_FUZZ_ITERATIONS=200000 cargo test --release --manifest-path examples/rust/Cargo.toml --test robustness`.
 
 ## Known limits
 
@@ -88,16 +97,23 @@ invariants AECS-1 states must hold (octet-faithful `rawFull`, a valid or synthet
 These are places where AECS-1 leaves a choice to the producer, or where its text can be
 read more than one way. They are this crate's choices, not requirements.
 
-- **Fallback `clean` and invisible characters.** §4.3.1 rule 6 says `clean` must equal
-  `text`; §4.3.4 says Tag characters must be removed from `clean`. The fallback here is
-  `text` with invisible characters removed.
+- **Bounds.** A header section is read up to 2,000 fields and 256 KiB of field lines. Over
+  that, the message header fails `normalize`; a part header keeps the fields read so far
+  and adds `body-truncated`. MIME nesting is followed 32 deep (a deeper multipart becomes
+  one attachment) and at most 4,096 parts are read; either limit adds `body-truncated`.
+  The body size is not bounded.
 - **`multipart/alternative`.** When several alternatives qualify, the first is selected.
   Non-text leaves inside an unselected alternative (for example images in its
   `multipart/related`) are attachments.
 - **`alternative-mismatch`.** "Differ materially" is a heuristic: five or more distinct
   words, and over a quarter of all distinct words, in only one alternative.
-- **Emoji tag sequences.** The base of a tag sequence is checked against a range table that
-  approximates Unicode `Extended_Pictographic`.
+- **Addresses.** §4.2 takes an entry's addr-spec as the text inside its `<...>`. This
+  crate takes it as written, untrimmed and with any obsolete route, so `< a@example.com >`
+  is not a mailbox and `<@relay.example.com:a@example.com>` keeps the route. Group syntax
+  is flattened: a group's display name and closing `;` are not entries. The same mailbox
+  test applies to every address list, not only `From`.
+- **Quoted HTML.** `<blockquote>` nesting deeper than 32 is written with 32 `> ` prefixes,
+  so a run of unclosed blockquotes cannot make the text grow quadratically.
 - **`security`.** Only `sourceDigest` is populated, because it is the only fact this
   producer establishes itself. Nothing is read from `Authentication-Results`.
 

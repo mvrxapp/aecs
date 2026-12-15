@@ -28,6 +28,7 @@ IMPLICIT_CLOSE = {
 }
 
 _SPACE = re.compile(r"[ \t\n\r\f\v]+")
+_ABRUPT_COMMENT = re.compile(r"<!---?>")
 _HIDDEN_STYLE = re.compile(
     r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|"
     r"font-size\s*:\s*0(?:\.0+)?(?:[a-z%]+)?|opacity\s*:\s*0(?:\.0+)?%?)\s*(?:!\s*important\s*)?(?=;|$)",
@@ -176,8 +177,16 @@ class _Renderer(HTMLParser):
             self.lines.append("")
 
     def handle_startendtag(self, tag, attrs):
+        tag = tag.lower()
         self.handle_starttag(tag, attrs)
-        if tag.lower() not in VOID:
+        if tag in SKIP:
+            # HTML ignores the self-closing flag on these elements, as browsers do: content
+            # after <script/> is script until </script> (or the end) and is dropped (§4.3.3).
+            if tag in self.CDATA_CONTENT_ELEMENTS:
+                self.set_cdata_mode(tag)
+            elif tag in getattr(self, "RCDATA_CONTENT_ELEMENTS", ()):
+                self.set_cdata_mode(tag, escapable=True)
+        elif tag not in VOID:
             self.handle_endtag(tag)
 
     def handle_endtag(self, tag):
@@ -226,7 +235,9 @@ def html_to_text(html: str) -> Tuple[str, bool]:
     """Render HTML as text. Returns ``(text, hidden_content_found)``. Never raises."""
     try:
         renderer = _Renderer()
-        renderer.feed(html)
+        # <!--> and <!---> are empty comments, as browsers read them; older html.parser
+        # releases read on to the next "-->" and would hide the text in between.
+        renderer.feed(_ABRUPT_COMMENT.sub("<!---->", html))
         return renderer.finish()
     except Exception:  # noqa: BLE001 - a best-effort rendering beats none
         stripped = re.sub(r"(?is)<(head|style|script|template|title)\b.*?</\1\s*>", " ", html)

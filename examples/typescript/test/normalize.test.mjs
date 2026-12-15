@@ -2,15 +2,20 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  HeaderLimitError,
   MAX_ADDRESSES,
+  MAX_HEADER_BYTES,
+  MAX_HEADER_FIELDS,
   MAX_MIME_DEPTH,
   MAX_MIME_PARTS,
   PRODUCER,
   cleanBody,
   deriveForAI,
   fallbackThreadId,
+  firstMailbox,
   parse,
   removeInvisibleCharacters,
+  renderHtml,
 } from "../dist/index.js";
 
 const crlf = (lines) => lines.join("\r\n");
@@ -303,18 +308,16 @@ test("parsing is bounded: depth, part count, header size and address count", asy
   for (let i = 0; i < MAX_MIME_DEPTH + 20; i++) deep += `Content-Type: multipart/mixed; boundary="b${i}"\r\n\r\n--b${i}\r\n`;
   deep += "Content-Type: text/plain\r\n\r\nleaf\r\n";
   const nested = await parse(deep);
-  assert.ok(nested.processing.warnings.includes("malformed-mime"));
+  assert.ok(nested.processing.warnings.includes("body-truncated"));
   assert.ok(nested.processing.warnings.includes("x_aecsts_limit-reached"));
 
   let many = "From: a@example.com\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n";
   for (let i = 0; i < MAX_MIME_PARTS + 100; i++) many += `--x\r\nContent-Type: application/octet-stream\r\n\r\n${i}\r\n`;
   const parts = await parse(`${many}--x--\r\n`);
   assert.ok(parts.attachments.length < MAX_MIME_PARTS);
+  assert.ok(parts.processing.warnings.includes("body-truncated"));
   assert.ok(parts.processing.warnings.includes("x_aecsts_limit-reached"));
-
-  const header = await parse(`From: a@example.com\r\nX-Big: ${"a".repeat(400_000)}\r\nSubject: s\r\n\r\nbody`);
-  assert.ok(header.processing.warnings.includes("x_aecsts_limit-reached"));
-  assert.equal(header.content.text, "body");
+  assert.ok(!parts.processing.warnings.includes("malformed-mime"), "a limit is not malformed structure");
 
   const crowd = await parse(`From: a@example.com\r\nTo: ${"x@example.com, ".repeat(MAX_ADDRESSES + 50)}\r\n\r\nbody`);
   assert.equal(crowd.metadata.to.length, MAX_ADDRESSES);
@@ -334,4 +337,176 @@ test("encoded CRLF in a header never supplies a header", async () => {
   assert.deepEqual(email.metadata.bcc, []);
   assert.ok(!/[\r\n]/.test(email.metadata.from.name));
   assert.equal(email.metadata.from.email, "eve@example.com");
+});
+
+// --- AECS-1 1.2 final review --------------------------------------------------------------------
+
+test("§4.3.4: Tag characters are removed except in an emoji tag sequence", () => {
+  const england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+  const three = "\u{1F3F4}\u{E0061}\u{E0062}\u{E0031}\u{E007F}";
+  assert.equal(removeInvisibleCharacters(`${england} and ${three}`), `${england} and ${three}`);
+  // Tag-smuggled text after an ordinary emoji is removed, the emoji kept.
+  const smuggled = "\u{1F600}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F}";
+  assert.equal(removeInvisibleCharacters(`hi ${smuggled}`), "hi \u{1F600}");
+  // Wrong base, too few or too many tag characters, upper-case or other Tag characters, no cancel tag.
+  const flag = "\u{1F3F4}";
+  for (const tags of [
+    "\u{E0067}\u{E0062}\u{E007F}",
+    "\u{E0061}\u{E0062}\u{E0063}\u{E0064}\u{E0065}\u{E0066}\u{E0067}\u{E007F}",
+    "\u{E0047}\u{E0042}\u{E0045}\u{E007F}",
+    "\u{E0020}\u{E0067}\u{E0062}\u{E007F}",
+    "\u{E0067}\u{E0062}\u{E0065}",
+    "\u{E0001}",
+  ]) {
+    assert.equal(removeInvisibleCharacters(`${flag}${tags}x`), `${flag}x`, JSON.stringify(tags));
+  }
+  assert.equal(removeInvisibleCharacters("\u{2764}\u{E0067}\u{E0062}\u{E0065}\u{E007F}"), "\u{2764}");
+});
+
+test("§4.3.4: controls removed (tab and LF kept), stacked variation selectors collapsed, ZWJ and ZWNJ kept", () => {
+  assert.equal(removeInvisibleCharacters("a\u0000b\u001bc\rd\u007fe\u0080f\u009fg\th\ni"), "abcdefg\th\ni");
+  assert.equal(removeInvisibleCharacters("\u2764\uFE0F\uFE0F\uFE0E!"), "\u2764\uFE0F!");
+  assert.equal(removeInvisibleCharacters("x\u{E0100}\u{E0101}\uFE0F"), "x\u{E0100}");
+  // A removed character between two selectors does not let the second one through.
+  assert.equal(removeInvisibleCharacters("x\uFE0F\u200B\uFE0F"), "x\uFE0F");
+  const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+  assert.equal(removeInvisibleCharacters(`${family} \u0645\u200C\u0627`), `${family} \u0645\u200C\u0627`);
+});
+
+test("§4.3.4: the invisible-character rule applies to clean, forAI and segments, not text", async () => {
+  const body = "Approve\u{1F600}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F} it\uFE0F\uFE0F\u001b now";
+  const email = await parse(message(["From: a@example.com"], [body]));
+  assert.equal(email.content.text, body);
+  assert.equal(email.content.clean, "Approve\u{1F600} it\uFE0F now");
+  assert.equal(email.content.forAI, email.content.clean);
+  assert.equal(email.content.segments.map((segment) => segment.text).join("\n"), email.content.clean);
+});
+
+test("§4.3.2: a top-level header section past a limit fails normalisation", async () => {
+  const references = `References:${" <r@example.com>\r\n".repeat(Math.ceil(MAX_HEADER_BYTES / 16) + 10)}`;
+  await assert.rejects(
+    parse(`From: a@example.com\r\nMessage-ID: <m@example.com>\r\n${references}Subject: s\r\n\r\nbody`),
+    (error) => error instanceof HeaderLimitError && error.limit === "header-bytes" && /header section/.test(error.message),
+  );
+  const fields = "X-F: v\r\n".repeat(MAX_HEADER_FIELDS + 1);
+  await assert.rejects(
+    parse(`From: a@example.com\r\n${fields}Message-ID: <m@example.com>\r\n\r\nbody`),
+    (error) => error instanceof HeaderLimitError && error.limit === "header-fields",
+  );
+  // At the limit, not past it, the message normalises and References is kept whole.
+  const atLimit = await parse(`From: a@example.com\r\n${"X-F: v\r\n".repeat(MAX_HEADER_FIELDS - 1)}\r\nbody`);
+  assert.equal(atLimit.content.text, "body");
+  const ids = Array.from({ length: 5_000 }, (_, i) => `<r${i}@example.com>`);
+  const long = await parse(`From: a@example.com\r\nReferences: ${ids.join("\r\n ")}\r\n\r\nbody`);
+  assert.equal(long.thread.references.length, 5_000);
+  assert.equal(long.thread.references.at(-1), "r4999@example.com");
+});
+
+test("§4.3.2: a MIME part header past a limit adds body-truncated; the message still normalises", async () => {
+  const raw = crlf([
+    "From: a@example.com",
+    "Message-ID: <m@example.com>",
+    'Content-Type: multipart/mixed; boundary="q"',
+    "",
+    "--q",
+    `X-Big: ${"s".repeat(MAX_HEADER_BYTES + 10)}`,
+    "",
+    "part",
+    "--q--",
+  ]);
+  const email = await parse(raw);
+  assert.equal(email.messageId, "m@example.com");
+  assert.ok(email.processing.warnings.includes("body-truncated"));
+  assert.ok(!email.processing.warnings.includes("malformed-mime"));
+});
+
+test("§4.2: metadata.from is the first mailbox under the entry rule", () => {
+  const cases = [
+    ["MAILER-DAEMON", null],
+    ["Mailer <>", null],
+    ["a@", null],
+    ["@example.com", null],
+    ["Mail Delivery <MAILER-DAEMON>", null],
+    ["a@example.com", { name: null, email: "a@example.com" }],
+    ["  a@example.com (Alice)  ", { name: null, email: "a@example.com" }],
+    ["Alice <Alice@Example.COM>", { name: "Alice", email: "Alice@Example.COM" }],
+    ['"Doe, Jane" <jane@example.com>', { name: "Doe, Jane", email: "jane@example.com" }],
+    ['"a@example.com" (c, d) <real@example.com>', { name: "a@example.com", email: "real@example.com" }],
+    ["MAILER-DAEMON, Mailer <>, b@example.com", { name: null, email: "b@example.com" }],
+    ["a@example.com, B <b@example.com>", { name: null, email: "a@example.com" }],
+    ["Alice <a,b@example.com>", { name: "Alice", email: "a,b@example.com" }],
+    ["Alice < a@example.com >", null],
+    ["a b@example.com", null],
+    ["Undisclosed senders:;", null],
+    ["=?utf-8?q?Ren=C3=A9?= <r@example.com>", { name: "René", email: "r@example.com" }],
+  ];
+  for (const [value, expected] of cases) assert.deepEqual(firstMailbox(value), expected, value);
+  assert.equal(firstMailbox(null), null);
+});
+
+test("§4.2, §5.5: rule 4 hashes the metadata.from address, or the empty string when there is none", async () => {
+  for (const [from, address] of [["MAILER-DAEMON", ""], ["Mailer <>, x@Example.com", "x@example.com"], ["a@", ""]]) {
+    const email = await parse(crlf([`From: ${from}`, "Subject: Notice", "Date: Mon, 29 Jun 2026 09:15:00 +0800", "", "Body"]));
+    assert.equal(email.thread.threadIdSource, "fallback", from);
+    const expected = await fallbackThreadId({ from: address || null, subject: "Notice", date: "2026-06-29T01:15:00Z" });
+    assert.equal(email.threadId, expected, from);
+  }
+});
+
+test("§4.2: a duplicated single-instance header in a MIME part header adds duplicate-header", async () => {
+  const raw = (partHeaders) =>
+    crlf([
+      "From: a@example.com",
+      "Message-ID: <m@example.com>",
+      'Content-Type: multipart/mixed; boundary="q"',
+      "",
+      "--q",
+      ...partHeaders,
+      "",
+      "part body",
+      "--q--",
+    ]);
+  const duplicated = await parse(raw(["Content-Type: text/plain", "Content-Type: text/html"]));
+  assert.ok(duplicated.processing.warnings.includes("duplicate-header"));
+  assert.equal(duplicated.content.text, "part body", "the first Content-Type is used");
+  for (const name of ["Content-Transfer-Encoding: 7bit", "Content-Disposition: inline"]) {
+    const email = await parse(raw(["Content-Type: text/plain", name, name]));
+    assert.ok(email.processing.warnings.includes("duplicate-header"), name);
+  }
+  const single = await parse(raw(["Content-Type: text/plain", "X-Repeat: 1", "X-Repeat: 2"]));
+  assert.ok(!single.processing.warnings.includes("duplicate-header"));
+  const top = await parse(crlf(["From: a@example.com", "MIME-Version: 1.0", "MIME-Version: 1.0", "", "x"]));
+  assert.ok(top.processing.warnings.includes("duplicate-header"));
+});
+
+test("§4.3.2: MIME depth and part limits add body-truncated, malformed structure adds malformed-mime", async () => {
+  let deep = "From: a@example.com\r\n";
+  for (let i = 0; i < MAX_MIME_DEPTH + 5; i++) deep += `Content-Type: multipart/mixed; boundary="b${i}"\r\n\r\n--b${i}\r\n`;
+  deep += "Content-Type: text/plain\r\n\r\nleaf\r\n";
+  for (let i = MAX_MIME_DEPTH + 4; i >= 0; i--) deep += `--b${i}--\r\n`;
+  const nested = await parse(deep);
+  assert.ok(nested.processing.warnings.includes("body-truncated"));
+  assert.ok(!nested.processing.warnings.includes("malformed-mime"), "well-formed nesting is not malformed");
+
+  const broken = await parse(crlf(["From: a@example.com", "Content-Type: multipart/mixed", "", "body"]));
+  assert.ok(broken.processing.warnings.includes("malformed-mime"));
+  assert.ok(!broken.processing.warnings.includes("body-truncated"));
+});
+
+test("§4.3.3: <!--> and <!---> are empty comments, as in browsers; <script/> content is dropped", () => {
+  assert.equal(renderHtml("<p>a<!-->b</p><p>c<!--->d</p>").text, "ab\n\ncd");
+  assert.equal(renderHtml("<p>a<!-- hidden -->b</p>").text, "ab");
+  assert.equal(renderHtml("<p>a<!-- never closed <p>secret").text, "a");
+  const script = renderHtml("<p>before</p><script/>alert('x')</script><p>after</p>");
+  assert.equal(script.text, "before\n\nafter");
+  assert.equal(renderHtml("<p>before</p><SCRIPT/>no closing tag").text, "before");
+});
+
+test("§4.3.4: a forAI cut through an emoji tag sequence leaves no stray Tag character", () => {
+  const flag = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+  for (let limit = 20; limit < 40; limit++) {
+    const { forAI, truncated } = deriveForAI(`${"a".repeat(30)}${flag}${"b".repeat(30)}`, limit);
+    assert.ok(truncated);
+    assert.equal(removeInvisibleCharacters(forAI), forAI, `limit ${limit}`);
+  }
 });
