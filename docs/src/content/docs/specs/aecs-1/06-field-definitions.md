@@ -23,9 +23,9 @@ title: "4. Field Definitions"
 
 #### 4.1.1 Synthetic `messageId`
 
-When the `Message-ID` header is absent or not valid, a producer MUST still produce a non-null `messageId`. It MUST be deterministic: the same source message MUST always yield the same ID, and the producer SHOULD add `message-id-synthesized` to `processing.warnings`.
+When the `Message-ID` header is absent or not valid, a producer MUST still produce a non-null `messageId`. It MUST be deterministic: the same source message MUST always yield the same ID, and the producer MUST add `message-id-synthesized` to `processing.warnings`.
 
-When the original message octets are available, the RECOMMENDED form is:
+When the original message octets are available, the form MUST be:
 
 ```
 generated-{prefix}@aecs.local
@@ -56,10 +56,12 @@ A sender can write a `Message-ID` header that looks synthetic. Consumers MUST NO
 
 Header rules:
 
-- Encoded words (RFC 2047) and raw UTF-8 header values (RFC 6532) MUST be decoded to Unicode.
-- When a header that RFC 5322 allows only once (`From`, `Sender`, `Reply-To`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References`) occurs more than once, a producer MUST use the first occurrence and MUST add `duplicate-header` to `processing.warnings`.
+- A header line ends at CRLF or at a bare LF. A bare CR is part of the value.
+- Encoded words (RFC 2047) and raw UTF-8 header values (RFC 6532) MUST be decoded to Unicode. A header field whose octets are not valid UTF-8 is decoded as `windows-1252`, and the producer MUST add `charset-fallback` to `processing.warnings`. The charset of an encoded word is resolved and decoded as for a text leaf ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)).
+- Structure is parsed before decoding: decoded text never supplies a delimiter, and encoded words are not decoded inside an addr-spec or a Message-ID. A syntactically invalid encoded word stays literal.
+- When a header that RFC 5322 or MIME allows only once (`From`, `Sender`, `Reply-To`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition`) occurs more than once in the message header or in a MIME part header, a producer MUST use the first occurrence and MUST add `duplicate-header` to `processing.warnings`.
 - Group syntax (`Team: a@example.com, b@example.com;`) is flattened into its member addresses. An empty group contributes nothing.
-- When `From` lists several mailboxes, `from` is the first. A consumer that needs all authors reads `rawFull`.
+- When `From` lists several mailboxes, `from` is the first. A consumer that needs all authors reads `rawFull`. When `From` holds no RFC 5322 mailbox, `metadata.from` is `null`.
 - `autoSubmitted`, `listId`, `replyTo` and `sender` are sender-asserted, like every header. They are useful for routing and loop prevention ([§7.2](/aecs/specs/aecs-1/09-security-considerations/#72-consumer-requirements)) and carry no trust.
 
 ### 4.3 `content`
@@ -77,7 +79,7 @@ The same body at several levels. A producer SHOULD populate every level it can. 
 | `forAI` | A bounded rendering of `clean` for model input ([§4.3.4](/aecs/specs/aecs-1/06-field-definitions/#434-forai)). |
 | `segments` | `clean` as an ordered list of typed segments ([§4.3.5](/aecs/specs/aecs-1/06-field-definitions/#435-segments)). |
 
-**`rawFull` fidelity.** `rawFull` represents the original message octets. If the octets are valid UTF-8, `rawFull` MAY carry them as a JSON string and `rawFullEncoding` is `"utf8"` or absent. Otherwise `rawFull` MUST be the base64 encoding (RFC 4648 §4) of the octets and `rawFullEncoding` MUST be `"base64"`. A producer MUST NOT decode `rawFull` with replacement characters, re-encode it or normalise its line endings.
+**`rawFull` fidelity.** `rawFull` represents the original message octets. If the octets are valid UTF-8 and contain no 0x00 octet, `rawFull` MUST carry them as a JSON string and `rawFullEncoding` is `"utf8"` or absent. Otherwise `rawFull` MUST be the base64 encoding (RFC 4648 §4) of the octets and `rawFullEncoding` MUST be `"base64"`. A producer MUST NOT decode `rawFull` with replacement characters, re-encode it or normalise its line endings. `rawFull` is complete or absent, never truncated.
 
 **Choosing a level.** `forAI` is the RECOMMENDED primary input for a model. `clean` and `forAI` are lossy by design: cleanup heuristics can be wrong, and `forAI` can be cut to a limit. A consumer that acts on the body (classifying, routing, replying or deciding) SHOULD keep `text` available, and SHOULD use it when `processing.cleanFallback` or `processing.forAITruncated` is `true` and the removed part may hold the evidence the task depends on.
 
@@ -100,7 +102,7 @@ Rules:
 3. Quoted lines that come before an authored line SHOULD be kept as context, because an answer like "No." means nothing without its question. An implementation MAY bound this context, and MUST replace lines it drops with a visible omission marker such as `> [5 quoted lines omitted]`.
 4. A divider line on its own (a line made only of `_`, `-`, `=`, `*` or similar characters) MUST NOT be treated as the start of quoted history.
 5. A signature block MUST be trailing. An implementation SHOULD NOT treat a block of more than 10 non-empty lines (15 for a confidentiality disclaimer) as a signature: when more text follows a marker than that, the marker is a lookalike and the text is kept.
-6. If `text` is non-empty and cleanup would leave `clean` empty, `clean` MUST instead equal `text`, and `processing.cleanFallback` MUST be `true`.
+6. If `text` is non-empty and cleanup would leave `clean` empty, `clean` MUST instead be `text` with the invisible-character rule ([§4.3.4](/aecs/specs/aecs-1/06-field-definitions/#434-forai)) applied, and `processing.cleanFallback` MUST be `true`.
 
 The markers above are English-language patterns. Clients in other languages use other wording; when an implementation is unsure whether a line is history, it MUST keep the line. The fixtures in `specs/conformance/content/` are the normative minimum for these rules.
 
@@ -122,17 +124,18 @@ When no text leaf is selected (for example an encrypted body the producer does n
 Decoding:
 
 - Transfer encodings (`base64`, `quoted-printable`) MUST be decoded.
-- Charset labels MUST be resolved with the WHATWG Encoding Standard. A text leaf with no charset is decoded as UTF-8; if its octets are not valid UTF-8, it is decoded as `windows-1252`. Undecodable octets become U+FFFD, and the producer MUST add `charset-fallback` to `processing.warnings` whenever a fallback or replacement was used.
+- Charset labels MUST be resolved with the WHATWG Encoding Standard. An unknown or unsupported label, including `utf-7`, is treated as no charset. A text leaf with no charset is decoded as UTF-8; if its octets are not valid UTF-8, it is decoded as `windows-1252`. Undecodable octets become U+FFFD. The producer MUST add `charset-fallback` to `processing.warnings` whenever it ignored a label, fell back to `windows-1252` or used a replacement character.
 - `format=flowed` text (RFC 3676) SHOULD be unflowed before the line rules in [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) apply.
-- When the MIME structure is malformed, a producer MUST either produce an object from what it can determine, adding `malformed-mime` to `processing.warnings`, or fail. It MUST NOT guess silently.
-- When a producer stops reading the body at a size limit, it MUST add `body-truncated` to `processing.warnings`.
+- When the MIME structure of the body is malformed, a producer MUST still produce the object from the header section and what it can determine of the body, and MUST add `malformed-mime` to `processing.warnings`. A multipart with no closing delimiter ends at the end of its enclosing body. A producer MUST NOT guess silently.
+- A producer MUST bound header size, MIME depth and part count, and MAY bound body size. When it stops at any body limit it MUST add `body-truncated` to `processing.warnings`. It MUST fail rather than derive `messageId`, `threadId` or `metadata.date` from a truncated header section.
 
 #### 4.3.3 Deriving Text from HTML
 
 When `text` is derived from HTML:
 
-- Content of `<head>`, `<title>`, `<style>`, `<script>`, `<template>`, comments, and elements with the `hidden` attribute MUST NOT appear in `text`, `clean`, `forAI` or `segments`.
-- Content hidden by inline style (`display:none`, `visibility:hidden`, `font-size:0`, `opacity:0`) SHOULD be removed. When a producer removes or detects such content, it SHOULD add `hidden-content` to `processing.warnings`.
+- Content of `<head>`, `<title>`, `<style>`, `<script>`, `<template>`, comments, elements with the `hidden` attribute and elements with an inline style of `display:none` or `visibility:hidden` MUST NOT appear in `text`, `clean`, `forAI` or `segments`.
+- Content hidden by an inline style of `font-size:0` or `opacity:0` SHOULD be removed.
+- When a producer drops content because it is hidden (the `hidden` attribute or one of the inline styles above), it MUST add `hidden-content` to `processing.warnings`. A producer that detects hidden content and keeps it SHOULD add it too.
 - `<blockquote>` content MUST become lines prefixed with `> `, so that [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) applies.
 - Block elements and `<br>` become line breaks. Character references are decoded.
 - A link whose visible text differs from its `http` or `https` target SHOULD be rendered as `text <url>`. Producers MUST NOT fetch link targets.
@@ -145,14 +148,20 @@ When `text` is derived from HTML:
 
 - whitespace normalised (runs of blank lines collapsed, trailing whitespace removed);
 - a forwarded-message header block collapsed to one summary line beginning `[Forwarded message`;
-- inline image placeholders (for example `[cid:image001.png@...]`) removed or replaced by `[image: {filename}]`;
+- inline image placeholders (for example `[cid:image001.png@...]`) removed or replaced by `[image: {filename}]`, where `{filename}` is the attachment filename with the invisible-character rule below applied and with `[`, `]`, CR and LF removed;
 - the truncation marker below.
 
 Wrapping content for a particular model or prompt is a rendering step outside the stored object ([§7.2](/aecs/specs/aecs-1/09-security-considerations/#72-consumer-requirements)).
 
 **Truncation.** Length limits are counted in Unicode code points, and a producer chooses its own limit; this document sets no default. Truncation MUST NOT split a code point or remove an authored line except by the cut itself. When a producer cuts `forAI`, it MUST set `processing.forAITruncated` to `true` and MUST place the line `[truncated]` at each cut point. A producer SHOULD reduce content in this order: quoted context kept under [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) rule 3; then forwarded content beyond its start; then the middle of the remaining authored text, keeping its beginning and end. Consumers MUST rely on `processing.forAITruncated` to detect truncation, because a sender can type `[truncated]`.
 
-**Invisible characters.** In `clean`, `forAI` and `segments`, a producer MUST remove Unicode Tag characters (U+E0000 to U+E007F) except inside a well-formed emoji tag sequence. It SHOULD remove bidirectional controls (U+202A to U+202E, U+2066 to U+2069) and U+200B, U+2060 and U+FEFF. It MUST NOT remove U+200C or U+200D, which some scripts and emoji need. `text` remains a faithful decoding.
+**Invisible characters.** In `clean`, `forAI` and `segments`, a producer MUST remove:
+
+- Unicode Tag characters (U+E0000 to U+E007F), except in an emoji tag sequence: U+1F3F4, then 3 to 6 characters from U+E0030 to U+E0039 or U+E0061 to U+E007A, then U+E007F. Such a sequence is kept whole; every other Tag character is removed.
+- C0 controls (U+0000 to U+001F) except tab (U+0009) and LF (U+000A), DEL (U+007F) and C1 controls (U+0080 to U+009F).
+- Every variation selector (U+FE00 to U+FE0F, U+E0100 to U+E01EF) that directly follows another variation selector, so that at most one follows a base character.
+
+It SHOULD remove bidirectional controls (U+202A to U+202E, U+2066 to U+2069) and U+200B, U+2060 and U+FEFF. It MUST NOT remove U+200C or U+200D, which some scripts and emoji need. This is the **invisible-character rule**. `text` remains a faithful decoding.
 
 #### 4.3.5 `segments`
 
@@ -207,11 +216,11 @@ Registered warnings:
 | `message-id-synthesized` | `messageId` is synthetic ([§4.1.1](/aecs/specs/aecs-1/06-field-definitions/#411-synthetic-messageid)). |
 | `date-unparseable` | A `Date` header was present but unparseable ([§6.1](/aecs/specs/aecs-1/08-timestamps/#61-date-header-parsing)). |
 | `duplicate-header` | A single-instance header occurred more than once ([§4.2](/aecs/specs/aecs-1/06-field-definitions/#42-metadata)). |
-| `charset-fallback` | A charset fallback or replacement character was used ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)). |
+| `charset-fallback` | A charset label was ignored, or a charset fallback or replacement character was used ([§4.2](/aecs/specs/aecs-1/06-field-definitions/#42-metadata), [§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)). |
 | `malformed-mime` | The MIME structure was malformed ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)). |
-| `body-truncated` | The producer stopped reading the body at a size limit. |
+| `body-truncated` | The producer stopped reading the body at a limit: size, MIME depth or part count ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)). |
 | `opaque-body` | No text body could be selected, for example undecrypted content. |
-| `hidden-content` | HTML contained content hidden from a human reader ([§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html)). |
+| `hidden-content` | HTML contained content hidden from a human reader, dropped from the derived text ([§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html)). |
 | `alternative-mismatch` | `text/plain` and `text/html` alternatives differ materially in visible text ([§7.1](/aecs/specs/aecs-1/09-security-considerations/#71-producer-requirements)). |
 
 Other warnings MUST use the `x_` prefix ([§9](/aecs/specs/aecs-1/11-extensibility/)). Consumers MUST ignore warnings they do not recognise.
@@ -234,20 +243,23 @@ Signals derived from headers are as sender-controlled as the headers.
 
 | Field | Type | Description |
 |---|---|---|
-| `verifiedAt` | string \| null | When the facts were established, ISO 8601 UTC. |
-| `verifier` | string \| null | The authserv-id (RFC 8601) of the boundary that established them. |
+| `verifiedAt` | string \| null | When the facts were established, ISO 8601 UTC. Required when results are present. |
+| `verifier` | string \| null | The authserv-id (RFC 8601) of the boundary that established them. Required when results are present. |
 | `sourceDigest` | object \| null | `{ "alg", "value" }`: a digest over exactly the octets `rawFull` holds or would hold. `alg` is a name from the IANA Named Information Hash Algorithm registry (for example `"sha-256"`); `value` is lowercase hex. |
 | `authResults` | array | `{ "method", "result", "algorithm"?, "properties"? }` per result. `method` and `result` use RFC 8601 names; `properties` holds RFC 8601 property values such as `header.d` or `smtp.mailfrom`. |
 | `signatures` | array | Message-level signatures: `{ "format": "smime" \| "openpgp", "result", "algorithm"?, "signer"?, "keyFingerprint"? }`. `result` is an RFC 8601 result name or `"unverified"`. |
 | `encryption` | object \| null | `{ "wasEncrypted": boolean, "format"?, "decrypted"?, "algorithm"? }`. |
 
-**Trust rule.** A producer MUST NOT populate `security` from `Authentication-Results`, `ARC-Authentication-Results` or any other header or content present in the message as received, unless the field was added by an authentication boundary the producer trusts (an authserv-id within its own administrative domain, including a mailbox provider it relies on) and that boundary removes inbound fields bearing its authserv-id, or the producer can otherwise tell that the field was added by that boundary. Results the producer verified itself MAY be recorded. Untrusted claims are omitted, never recorded with a lower trust marking.
+When `authResults` or `signatures` holds an entry, `verifier` and `verifiedAt` MUST be present and non-null.
+
+**Trust rule.** A producer MUST NOT populate `security` from `Authentication-Results`, `ARC-Authentication-Results` or any other header or content present in the message as received, unless the field was added by an authentication boundary the producer trusts (an authserv-id within its own administrative domain, including a mailbox provider it relies on). A field counts as added by that boundary only when it bears the boundary's authserv-id, sits above a `Received` field that boundary added, and the boundary removes inbound fields bearing its authserv-id; results the boundary supplies outside the message (for example through its API) count too. Results the producer verified itself MAY be recorded. Untrusted claims are omitted, never recorded with a lower trust marking.
 
 **Algorithm identifiers.** Every algorithm is an object `{ "registry": string, "id": string }`. Registries defined here: `"dkim"` (the DKIM `a=` value, for example `"ed25519-sha256"`), `"openpgp-pk"` (an IANA OpenPGP Public Key Algorithms value, as a decimal string) and `"oid"` (a dotted-decimal ASN.1 object identifier, for S/MIME and X.509). Other registries MUST use the `x_` prefix. A producer or consumer MUST NOT reject, drop or rewrite an identifier it does not recognise; a consumer MUST treat its assurance as unknown, neither passed nor failed. A composite or hybrid algorithm is recorded under its single composite identifier when the source protocol defines one; independent signatures are separate entries.
 
 Further rules:
 
-- A DKIM `pass` does not authenticate `metadata.from`. Only an aligned DMARC `pass` does.
+- A `pass` in `authResults` or `signatures` authenticates only the signing domain or signer. It does not authenticate `metadata.from`, and it says nothing about whether the content is true.
+- Only an aligned DMARC `pass` authenticates the domain of `metadata.from`, and only when the message has a single `From` field holding exactly one mailbox. Otherwise `metadata.from` is not aligned, whatever the results say.
 - `security` holds fingerprints, never keys, certificates or raw signatures.
 - Every value is a statement made at `verifiedAt`. Results can change after key rotation or algorithm withdrawal.
 - Nothing in `security` is copied into any `content` level.

@@ -3,15 +3,17 @@ title: "5. Threading"
 ---
 
 
+In this section, whitespace means characters with the Unicode White_Space property.
+
 ### 5.1 Validity of a Message-ID
 
-A **valid Message-ID** is a value that, after trimming surrounding whitespace and stripping one optional pair of enclosing angle brackets, is non-empty and contains exactly one `@` with at least one character on each side. Implementations MAY apply the full RFC 5322 `msg-id` grammar, but the result of [§5.3](/aecs/specs/aecs-1/07-threading/#53-algorithm) MUST NOT depend on the stricter check. A value that is absent, empty or fails this test is not valid.
+A **valid Message-ID** is a value that, after trimming surrounding whitespace and stripping one optional pair of enclosing angle brackets, is non-empty, contains no whitespace and no control character (Unicode general category Cc), and contains exactly one `@` with at least one character on each side. Implementations MAY apply the full RFC 5322 `msg-id` grammar, but the result of [§5.3](/aecs/specs/aecs-1/07-threading/#53-algorithm) MUST NOT depend on the stricter check. A value that is absent, empty or fails this test is not valid.
 
-Message-IDs are compared octet for octet, case-sensitively, after angle brackets and surrounding whitespace are removed.
+Message-IDs are compared octet for octet, case-sensitively, after the enclosing angle brackets and surrounding whitespace are removed.
 
 ### 5.2 Extracting Message-IDs
 
-To extract Message-IDs from `References`: unfold the value (remove CRLF before whitespace), remove comments, then take every substring that is `<`, one or more characters other than `<`, `>` and whitespace, then `>`, without its brackets. If there is no such substring, split the value on whitespace and commas and take each non-empty piece.
+To extract Message-IDs from `References`: unfold the value (remove each CRLF or bare LF that comes before a space or tab), remove comments, then take every substring that is `<`, one or more characters other than `<`, `>` and whitespace, then `>`, without its brackets. If there is none, split the value on whitespace and commas and take each non-empty piece that contains neither `<` nor `>`. An unclosed comment runs to the end of the value.
 
 `thread.inReplyTo` is the first Message-ID extracted from `In-Reply-To` by the same procedure. For the `In-Reply-To` rule in [§5.3](/aecs/specs/aecs-1/07-threading/#53-algorithm), the header's whole value is tested for validity as in AECS-1.1; extraction of several IDs from `In-Reply-To` is planned for 2.0 ([§8.2](/aecs/specs/aecs-1/10-versioning/#82-planned-for-20)).
 
@@ -24,7 +26,7 @@ All implementations MUST calculate `threadId` by the first rule that applies:
 3. Otherwise, the message's own `Message-ID` is present and valid: its value. `threadIdSource` is `message-id`.
 4. Otherwise: `SHA-256(from_email + ":" + subject_lowercased_trimmed + ":" + date_utc_iso8601)`, lowercase hex, encoded per [§5.5](/aecs/specs/aecs-1/07-threading/#55-encoding-for-the-fallback-hash-rule-4). `threadIdSource` is `fallback`.
 
-Angle brackets and surrounding whitespace MUST be removed from every Message-ID before comparison or storage. When `References` is present but holds no valid entry, the next rule applies.
+Exactly one enclosing pair of angle brackets, and surrounding whitespace, MUST be removed from every Message-ID before comparison or storage. When `References` is present but holds no valid entry, the next rule applies.
 
 ### 5.4 What the Guarantee Covers
 
@@ -44,8 +46,8 @@ Applications MAY merge `threadId`s into larger conversations at their own layer.
 
 ### 5.5 Encoding for the Fallback Hash (Rule 4)
 
-- `from_email` is the addr-spec of `metadata.from`, lowercased (a SHOULD in 1.1). A missing address contributes the empty string.
-- `subject_lowercased_trimmed` is the decoded Unicode subject, lowercased with the locale-independent Unicode default case mapping, with leading and trailing whitespace trimmed. A missing subject contributes the empty string.
+- `from_email` is the addr-spec of `metadata.from`, lowercased with the same case mapping as the subject. A missing address contributes the empty string. AECS-1.1 made the lowercasing a SHOULD, so a rule 4 `threadId` from a producer below 1.2 (`processing.specVersion` below `1.2`, or absent) may be the hash of the address as written. A `threadId` with no `@` is always a rule 4 hash. A stored `threadId` is never rewritten ([§5.4](/aecs/specs/aecs-1/07-threading/#54-what-the-guarantee-covers)); an application that re-normalises such a message links the old and new values at its own layer.
+- `subject_lowercased_trimmed` is the decoded Unicode subject, lowercased with the locale-independent Unicode default case mapping (the full lowercase mapping, including the context rule for final sigma), with leading and trailing whitespace trimmed. A missing subject contributes the empty string.
 - `date_utc_iso8601` is `metadata.date` ([§6](/aecs/specs/aecs-1/08-timestamps/)). When `metadata.date` is `null` it contributes the empty string; the separating `:` remains.
 - Each of the three inputs MUST be Unicode NFC-normalised before concatenation, and the concatenated string MUST be UTF-8 encoded before hashing.
 

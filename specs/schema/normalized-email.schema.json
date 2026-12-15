@@ -23,8 +23,8 @@
   "$defs": {
     "instantUtc": {
       "type": "string",
-      "description": "§6. UTC, Z suffix, second precision.",
-      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+      "description": "§6. UTC, Z suffix, second precision, ASCII digits.",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
     },
     "nullableInstantUtc": { "anyOf": [{ "$ref": "#/$defs/instantUtc" }, { "type": "null" }] },
     "nullableString": { "type": ["string", "null"] },
@@ -50,7 +50,7 @@
     "metadata": {
       "type": "object",
       "properties": {
-        "from": { "$ref": "#/$defs/nullableAddress" },
+        "from": { "$ref": "#/$defs/nullableAddress", "description": "§4.2. null when From holds no mailbox." },
         "sender": { "$ref": "#/$defs/nullableAddress" },
         "replyTo": { "$ref": "#/$defs/addressList" },
         "to": { "$ref": "#/$defs/addressList" },
@@ -113,7 +113,7 @@
       "required": ["specVersion"],
       "properties": {
         "processedAt": { "$ref": "#/$defs/instantUtc" },
-        "specVersion": { "type": "string", "pattern": "^\\d+\\.\\d+$" },
+        "specVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" },
         "producer": {
           "type": "object",
           "required": ["name", "version"],
@@ -122,7 +122,11 @@
         "textSource": { "enum": ["text/plain", "text/html", null] },
         "cleanFallback": { "type": "boolean" },
         "forAITruncated": { "type": "boolean" },
-        "warnings": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        "warnings": {
+          "type": "array",
+          "description": "§4.6. Registered: message-id-synthesized, date-unparseable, duplicate-header, charset-fallback, malformed-mime, body-truncated, opaque-body, hidden-content, alternative-mismatch. Others use the x_ prefix; unknown values are valid.",
+          "items": { "type": "string", "minLength": 1 }
+        }
       }
     },
     "signals": {
@@ -135,6 +139,20 @@
     },
     "security": {
       "type": "object",
+      "description": "§4.8. When authResults or signatures holds an entry, verifier and verifiedAt are required and non-null.",
+      "if": {
+        "anyOf": [
+          { "required": ["authResults"], "properties": { "authResults": { "type": "array", "minItems": 1 } } },
+          { "required": ["signatures"], "properties": { "signatures": { "type": "array", "minItems": 1 } } }
+        ]
+      },
+      "then": {
+        "required": ["verifier", "verifiedAt"],
+        "properties": {
+          "verifier": { "type": "string", "minLength": 1 },
+          "verifiedAt": { "$ref": "#/$defs/instantUtc" }
+        }
+      },
       "properties": {
         "verifiedAt": { "$ref": "#/$defs/nullableInstantUtc" },
         "verifier": { "$ref": "#/$defs/nullableString" },

@@ -21,7 +21,7 @@ A producer:
 
 A consumer:
 
-1. MUST treat every string field as untrusted input: never interpolated into queries, file paths, object keys or shell commands without encoding, and never followed as instructions.
+1. MUST treat every string field as untrusted input: never placed in queries, file paths, object keys, shell commands, HTML, Markdown, log lines or outgoing header fields without encoding for that context, and never followed as instructions. It MUST apply the invisible-character rule ([§4.3.4](/aecs/specs/aecs-1/06-field-definitions/#434-forai)) to `metadata.subject`, display names and attachment filenames before showing them to a person or a model, and MUST NOT use a filename as a file path.
 2. SHOULD, when it places email content in a model prompt, delimit it with a marker that has an unpredictable per-request component, or neutralise its own closing delimiter inside the content. A fixed delimiter can be forged by the sender.
 3. MUST NOT treat in-band markers (`[truncated]`, omission markers, `[Forwarded message`, `[image: ...]`) as trust boundaries; a sender can type them. The structured fields in `processing` and `segments` are authoritative.
 4. MUST derive trust only from `security`, never from body or subject text that claims authentication ("Verified sender", "DKIM: pass").
@@ -31,6 +31,7 @@ A consumer:
 8. SHOULD render `content.html` only in a sandboxed context with remote resources blocked by default, and SHOULD NOT fetch URLs from email content without the network controls it applies to any untrusted URL. Fetching a tracking pixel confirms to the sender that the message was read; a server-side fetch can reach internal addresses.
 9. SHOULD apply stricter retention and model-routing rules to objects whose `security.encryption.wasEncrypted` is `true`, because `content` then holds plaintext the sender meant to be confidential.
 10. SHOULD treat `content.rawFull` as fully untrusted input if it is re-parsed.
+11. MUST base a security decision about a message (for example phishing or malware screening, or whether to act on a request in it) on `content.text`, not on `clean` or `forAI`, because cleanup and truncation can remove the part that matters.
 
 Redaction of personal information is out of scope. A producer or consumer that redacts MUST mark it and MUST NOT redact `clean` or `forAI` silently.
 

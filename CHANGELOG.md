@@ -15,6 +15,12 @@ Spec-only change. Package code changes are in a separate pull request.
 - **Threading and dates are fully defined.** References extraction (§5.2), the RFC 5322
   date grammar with obsolete zones and two-digit years (§6.1), ordering with nulls last,
   and `thread.threadIdSource`. `from_email` in the fallback hash is now lowercased (MUST).
+- **Why the lowercasing is allowed in a MINOR release.** AECS-1.1 only said SHOULD, so the
+  hash of the address as written was never a guaranteed result. §8 now lets a MINOR
+  release narrow an input where the previous version allowed more than one result, and
+  requires every narrowing to be listed in §8.1. Stored `threadId` values are never
+  rewritten, so nothing regroups silently, and §5.5 tells readers how to recognise a rule 4
+  value from a producer below 1.2. The 1.1 fixtures are unchanged.
 - **Content.** `rawFull` keeps the original octets (`rawFullEncoding`), synthetic message
   IDs hash those octets, body selection and charset fallback are defined, and `forAI` is
   derived only from `clean`, counted in code points, with `processing.forAITruncated`.
@@ -22,6 +28,25 @@ Spec-only change. Package code changes are in a separate pull request.
   removal, an authentication trust rule, algorithm-agile signature fields and a warnings
   registry.
 - **Conformance (§10)** has named producer, consumer and checker points, each mapped to fixtures.
+
+### Hardened
+- **Headers:** line endings (CRLF or bare LF; a bare CR is part of the value), non-UTF-8
+  header fields decoded as `windows-1252` with `charset-fallback`, structure parsed before
+  decoding, more single-instance headers, `metadata.from` null when `From` has no mailbox.
+- **Identifiers:** Message-IDs containing whitespace or control characters are not valid;
+  unclosed comments and bracket fragments in `References`; the synthetic `messageId` form
+  and its warning are MUSTs; whitespace means Unicode White_Space in §5.
+- **Dates:** ASCII two-digit time fields, numeric zone bounds, bounds on the UTC instant,
+  and a strict ISO 8601 form that MUST be accepted.
+- **Robustness:** bounded header size, MIME depth and part count; `rawFull` complete or
+  absent; malformed MIME still yields an object; unknown charsets such as UTF-7 ignored.
+- **Security:** a precise emoji tag exception, control and variation-selector removal, safe
+  image placeholders, `display:none` and `visibility:hidden` content dropped with
+  `hidden-content`, the authentication trust boundary, DMARC alignment and signature scope,
+  `verifier` and `verifiedAt` required with results, output encoding and security decisions
+  from `text` for consumers.
+- **Conformance:** new adversarial and robustness fixtures in `fixtures/`, `references/`,
+  `dates/`, `messages/` and `schema/`; `verify.py` checks them all.
 
 ### Added
 - `content.segments`, a `signals` block and the `security` block (all optional).
