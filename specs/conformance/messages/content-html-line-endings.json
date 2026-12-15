@@ -1,0 +1,15 @@
+{
+  "description": "content.html has LF line endings.",
+  "specSection": "AECS-1 §4.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtaHRtbC0zQGV4YW1wbGUuY29tPg0KTUlNRS1WZXJzaW9uOiAxLjANCkNvbnRlbnQtVHlwZTogbXVsdGlwYXJ0L2FsdGVybmF0aXZlOyBib3VuZGFyeT0iYWx0Ig0KDQotLWFsdA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PVVURi04DQoNCk9uZQ0KVHdvDQotLWFsdA0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWw7IGNoYXJzZXQ9VVRGLTgNCg0KPHA+T25lPC9wPg0KPHA+VHdvPC9wPg0KLS1hbHQtLQ0K"
+  },
+  "expected": {
+    "messageId": "content-html-3@example.com",
+    "threadId": "content-html-3@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <content-html-3@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"alt\"\r\n\r\n--alt\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nOne\r\nTwo\r\n--alt\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>One</p>\r\n<p>Two</p>\r\n--alt--\r\n",
+    "contentHtml": "<p>One</p>\n<p>Two</p>"
+  }
+}

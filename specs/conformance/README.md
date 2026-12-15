@@ -135,6 +135,7 @@ limit: the object is returned with identifiers from the header section.
 | [`html-hidden-plaintext-formatting.json`](./messages/html-hidden-plaintext-formatting.json) | Text in `plaintext` reopens a hidden formatting element |
 | [`html-cut-pending-table-text.json`](./messages/html-cut-pending-table-text.json) | Table text pending at a cut tag is kept |
 | [`content-html-selected-leaf-first.json`](./messages/content-html-selected-leaf-first.json) | A selected HTML leaf wins `content.html` over an earlier unselected alternative |
+| [`content-html-line-endings.json`](./messages/content-html-line-endings.json) | `content.html` has LF line endings |
 | [`content-html-unselected-alternative.json`](./messages/content-html-unselected-alternative.json) | `content.html` from the unselected HTML alternative |
 | [`html-hidden-important-whitespace.json`](./messages/html-hidden-important-whitespace.json) | `display:none ! important` |
 | [`html-hidden-css-escapes.json`](./messages/html-hidden-css-escapes.json) | CSS escapes are decoded before matching |

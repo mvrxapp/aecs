@@ -218,7 +218,7 @@ The same body at several levels. A producer SHOULD populate every level it can. 
 | `rawFull` | The complete original message: headers, MIME structure and encodings, exactly as received. |
 | `rawFullEncoding` | How `rawFull` carries the octets: `"utf8"` or `"base64"`. Absent or `null` means `"utf8"`. |
 | `raw` | **Deprecated; to be removed in 2.0.** The selected body part after transfer and charset decoding, before line-ending normalisation or HTML conversion. Quoted history is retained. |
-| `html` | The HTML body ([§4.3.2](#432-body-selection)), decoded to Unicode and otherwise unaltered. `null` when the message has no HTML body. |
+| `html` | The HTML body ([§4.3.2](#432-body-selection)), decoded to Unicode, with LF line endings (each CRLF and each bare CR becomes LF), and otherwise unaltered. `null` when the message has no HTML body. |
 | `text` | The plain-text body ([§4.3.2](#432-body-selection)), decoded, with LF line endings. Quoted history and signatures are retained. |
 | `clean` | `text` with quoted history and signatures removed under [§4.3.1](#431-content-preservation). |
 | `forAI` | A bounded rendering of `clean` for model input ([§4.3.4](#434-forai)). |
@@ -373,7 +373,7 @@ Registered warnings:
 | `malformed-mime` | A header line or the MIME structure was malformed ([§4.2](#42-metadata), [§4.3.2](#432-body-selection)). |
 | `body-truncated` | The producer stopped reading the body at a limit: size, MIME depth or part count ([§4.3.2](#432-body-selection)). |
 | `opaque-body` | No text body could be selected, for example undecrypted content. |
-| `hidden-content` | HTML contained content hidden from a human reader, dropped from the derived text ([§4.3.3](#433-deriving-text-from-html)). |
+| `hidden-content` | HTML contained content hidden from a human reader, or content after a cut tag, dropped from the derived text ([§4.3.3](#433-deriving-text-from-html)). |
 | `alternative-mismatch` | `text/plain` and `text/html` alternatives differ materially in visible text ([§7.1](#71-producer-requirements)). |
 
 Other warnings MUST use the `x_` prefix ([§9](#9-extensibility)). Consumers MUST ignore warnings they do not recognise.
@@ -552,7 +552,7 @@ AECS-1 follows semantic versioning (`MAJOR.MINOR.PATCH`):
 - A MINOR release MAY add optional fields and MAY tighten requirements on any other field. For `messageId`, `threadId`, `metadata.date` and `metadata.timestamp` it MAY only narrow: where the previous version allowed more than one result for an input (an undefined case, a SHOULD or a MAY), it MAY require one of them. It MUST NOT change any of the four for an input where the previous version required exactly one result. Every narrowing MUST be listed in [§8.1](#81-release-history).
 - Any other change requires a new MAJOR version.
 
-The cut tags of [§4.3.3](#433-deriving-text-from-html) are reserved for refinement: a later MINOR version MAY model one of those constructs in place of cutting at it. That changes `content.text`, `clean`, `forAI` and `segments` only for an HTML leaf that contains a cut tag, and such a leaf always carries `hidden-content`.
+The cut tags of [§4.3.3](#433-deriving-text-from-html) are reserved for refinement: a later MINOR version MAY model one of those constructs in place of cutting at it. That changes `content.text`, `clean`, `forAI`, `segments` and the presence of `hidden-content` in `processing.warnings` only for an HTML leaf that contains a cut tag, and in this version such a leaf always carries `hidden-content`.
 
 `processing.specVersion` records MAJOR.MINOR (for example `"1.2"`).
 

@@ -2140,7 +2140,7 @@ def content_html(octets: bytes):
             body, _ = base64_body(body)
         elif encoding not in ("7bit", "8bit", "binary"):
             return UNREAD
-        return decode_text(body, params.get("charset"))[0]
+        return decode_text(body, params.get("charset"))[0].replace("\r\n", "\n").replace("\r", "\n")
 
     def has_leaf(headers, body, wanted, nonempty):
         mime_type, params = media_type(headers.get("content-type"))
