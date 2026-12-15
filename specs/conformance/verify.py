@@ -2124,6 +2124,86 @@ def read_message(octets: bytes):
     return msg, own_id, warnings
 
 
+def content_html(octets: bytes):
+    """§4.3.2 content.html: the first selected text/html leaf, else the first text/html text leaf
+    among the unselected alternatives of a multipart/alternative whose text/plain part was
+    selected, else None. Returns UNREAD when a leaf this needs is in a transfer encoding this
+    checker does not read."""
+    selected, fallback = [], []
+
+    def leaf_html(headers, body):
+        _, params = media_type(headers.get("content-type"))
+        encoding = strip_ws(headers.get("content-transfer-encoding", "7bit")).translate(ASCII_LOWER)
+        if encoding == "base64":
+            body, _ = base64_body(body)
+        elif encoding not in ("7bit", "8bit", "binary"):
+            return UNREAD
+        return decode_text(body, params.get("charset"))[0]
+
+    def has_leaf(headers, body, wanted, nonempty):
+        mime_type, params = media_type(headers.get("content-type"))
+        if mime_type and mime_type.startswith("multipart/"):
+            if not params.get("boundary"):
+                return False
+            return any(has_leaf(*part_headers(p), wanted, nonempty) for p in multipart_parts(body, params["boundary"])[0])
+        if not is_text_leaf(headers) or (mime_type or "text/plain") != wanted:
+            return False
+        if not nonempty:
+            return True
+        text = leaf_html(headers, body)
+        return text is UNREAD or text != ""
+
+    def html_leaves(headers, body, into):
+        mime_type, params = media_type(headers.get("content-type"))
+        if mime_type and mime_type.startswith("multipart/"):
+            if params.get("boundary"):
+                for p in multipart_parts(body, params["boundary"])[0]:
+                    html_leaves(*part_headers(p), into)
+        elif mime_type == "text/html" and is_text_leaf(headers):
+            into.append(leaf_html(headers, body))
+
+    def walk(headers, body):
+        mime_type, params = media_type(headers.get("content-type"))
+        if not (mime_type and mime_type.startswith("multipart/")):
+            if mime_type == "text/html" and is_text_leaf(headers):
+                selected.append(leaf_html(headers, body))
+            return
+        if not params.get("boundary"):
+            return
+        parts = [part_headers(p) for p in multipart_parts(body, params["boundary"])[0]]
+        if mime_type == "multipart/alternative":
+            chosen = next((i for i, p in enumerate(parts) if has_leaf(*p, "text/plain", True)), None)
+            plain = chosen is not None
+            if chosen is None:
+                chosen = next((i for i, p in enumerate(parts) if has_leaf(*p, "text/html", False)), None)
+            for i, p in enumerate(parts):
+                if i == chosen:
+                    walk(*p)
+                elif plain:
+                    html_leaves(*p, fallback)
+        elif mime_type == "multipart/signed":
+            if parts:
+                walk(*parts[0])
+        else:
+            for p in parts:
+                walk(*p)
+
+    fields, body, _ = split_message(octets)
+    walk(header_values(fields, set()), body)
+    for found in (selected, fallback):
+        if found:
+            return found[0]
+    return None
+
+
+def part_headers(part: bytes):
+    fields, body, _ = split_message(part)
+    return header_values(fields, set()), body
+
+
+UNREAD = object()
+
+
 def raw_full_encoding(octets: bytes) -> str:
     """§4.3: a JSON string only for valid UTF-8 with no 0x00 octet."""
     if b"\x00" in octets:
@@ -2156,6 +2236,9 @@ def check_message_fixture(fixture):
     got["metadataSubject"] = msg["subject"]
     got["metadataDate"] = metadata_date(msg["date"])
     got["metadataTimestamp"] = metadata_timestamp(msg["date"])
+    if "contentHtml" in want:
+        html = content_html(octets)
+        got["contentHtml"] = "(a leaf in a transfer encoding this checker does not read)" if html is UNREAD else html
     for key, value in want.items():
         if key in ("warningsInclude", "warningsExclude", "textMustContain", "textMustNotContain"):
             continue

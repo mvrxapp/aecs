@@ -61,7 +61,8 @@ Content producer checks (AECS1-C1); `malformed-mime` from a skipped header line 
 producer check. A fixture can also list `textMustContain` (substrings
 `content.text` MUST contain) and `textMustNotContain` (substrings `content.text`,
 `content.clean` and `content.forAI` MUST NOT contain), a Content producer check (AECS1-C1,
-and AECS1-C2 for HTML). Where a result depends on a limit the producer
+and AECS1-C2 for HTML), and `contentHtml` (the exact value of `content.html`), a Content
+producer check. Where a result depends on a limit the producer
 chooses (MIME depth, part size), a fixture asserts only what AECS-1 requires whatever the
 limit: the object is returned with identifiers from the header section.
 
@@ -129,6 +130,9 @@ limit: the object is returned with identifiers from the header section.
 | [`html-hidden-table-cell.json`](./messages/html-hidden-table-cell.json) | An end tag does not close across a table cell |
 | [`html-hidden-scope-boundaries.json`](./messages/html-hidden-scope-boundaries.json) | Nor across `table`, `caption`, `object` or `marquee` |
 | [`html-hidden-body-end-tags.json`](./messages/html-hidden-body-end-tags.json) | `</body>` and `</html>` close nothing |
+| [`html-cut-pending-table-text.json`](./messages/html-cut-pending-table-text.json) | Table text pending at a cut tag is kept |
+| [`content-html-selected-leaf-first.json`](./messages/content-html-selected-leaf-first.json) | A selected HTML leaf wins `content.html` over an earlier unselected alternative |
+| [`content-html-unselected-alternative.json`](./messages/content-html-unselected-alternative.json) | `content.html` from the unselected HTML alternative |
 | [`html-hidden-important-whitespace.json`](./messages/html-hidden-important-whitespace.json) | `display:none ! important` |
 | [`html-hidden-css-escapes.json`](./messages/html-hidden-css-escapes.json) | CSS escapes are decoded before matching |
 | [`html-hidden-never-rendered.json`](./messages/html-hidden-never-rendered.json) | Content a browser never renders is hidden content |
