@@ -1,0 +1,31 @@
+{
+  "description": "C0 controls other than tab and LF, DEL and C1 controls are removed, including CR, VT, FF, U+001C to U+001F and U+0085, which some line splitters treat as line breaks. Tab is kept.",
+  "specSection": "AECS-1 \u00a74.3.4",
+  "input": {
+    "text": "Item\tQty\nTotal:\t120 AUD\u0000\u0007\u001b\r, due\u007f Friday\u0080\u0085\u009b\u009f.\u000b\f\u001c\u001d\u001e\u001f Thanks"
+  },
+  "expected": {
+    "nonEmpty": true,
+    "mustContain": [
+      "Item\tQty",
+      "Total:\t120 AUD, due Friday. Thanks"
+    ],
+    "mustNotContain": [
+      "\u0000",
+      "\u0007",
+      "\u001b",
+      "\r",
+      "\u007f",
+      "\u0080",
+      "\u0085",
+      "\u009b",
+      "\u009f",
+      "\u000b",
+      "\f",
+      "\u001c",
+      "\u001d",
+      "\u001e",
+      "\u001f"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "description": "From is 'Mailer <>': the addr-spec is empty, so the entry is skipped and metadata.from is null. Rule 4 hashes ':delivery delayed:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 \u00a74.2, \u00a75.5",
+  "input": {
+    "rawBase64": "RnJvbTogTWFpbGVyIDw+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IERlbGl2ZXJ5IGRlbGF5ZWQNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpTZWUgdGhlIHJlcG9ydC4NCg=="
+  },
+  "expected": {
+    "messageId": "generated-385768ef4c470d933d44932b8b4d91fb@aecs.local",
+    "threadId": "7d93db7f5b78953c421b9288e560df80378ff7ea31455c8eb1a7dd0b9f3a6377",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Mailer <>\r\nTo: Alex <alex@example.org>\r\nSubject: Delivery delayed\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee the report.\r\n",
+    "metadataFrom": null,
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

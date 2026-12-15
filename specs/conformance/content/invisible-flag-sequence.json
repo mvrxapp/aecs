@@ -1,0 +1,21 @@
+{
+  "description": "A valid subdivision flag (U+1F3F4, five Tag letters, U+E007F) is kept whole. Tag runs that are too short, too long or use Tag capitals are not emoji tag sequences: their Tag characters are removed and U+1F3F4 stays.",
+  "specSection": "AECS-1 \u00a74.3.4",
+  "input": {
+    "text": "Go \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f team\nShort \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc7f tag\nLong \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc78\udb40\udc79\udb40\udc7f tag\nUpper \ud83c\udff4\udb40\udc47\udb40\udc42\udb40\udc53\udb40\udc43\udb40\udc54\udb40\udc7f tag"
+  },
+  "expected": {
+    "nonEmpty": true,
+    "mustContain": [
+      "Go \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f team",
+      "Short \ud83c\udff4 tag",
+      "Long \ud83c\udff4 tag",
+      "Upper \ud83c\udff4 tag"
+    ],
+    "mustNotContain": [
+      "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc7f",
+      "\udb40\udc47\udb40\udc42\udb40\udc53\udb40\udc43\udb40\udc54",
+      "\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc78\udb40\udc79"
+    ]
+  }
+}
