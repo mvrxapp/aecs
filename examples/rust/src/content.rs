@@ -347,12 +347,13 @@ type LinePredicate<'a> = &'a dyn Fn(&str) -> bool;
 pub fn strip_signature(text: &str) -> String {
     let normalized = normalize_whitespace(text);
     let lines: Vec<&str> = normalized.split('\n').collect();
-    let tail = |from: usize| {
-        lines[from..]
-            .iter()
-            .filter(|l| !l.trim().is_empty())
-            .count()
-    };
+    // Non-empty lines from each index to the end, counted once so that a body made of
+    // marker lines stays linear.
+    let mut non_empty_from = vec![0usize; lines.len() + 1];
+    for i in (0..lines.len()).rev() {
+        non_empty_from[i] = non_empty_from[i + 1] + usize::from(!lines[i].trim().is_empty());
+    }
+    let tail = |from: usize| non_empty_from[from];
     let cut = |at: usize| normalize_whitespace(&lines[..at].join("\n"));
 
     let rules: [(LinePredicate, usize); 3] = [
@@ -794,6 +795,37 @@ mod tests {
         assert_eq!(cleaned(lookalike), lookalike);
         // Never strips the first line.
         assert_eq!(cleaned("Thanks"), "Thanks");
+    }
+
+    /// Linear time on a body made of signature markers and other line patterns: 800 KB
+    /// in under 1 second in release and 5 seconds in debug.
+    #[test]
+    fn marker_lines_stay_linear() {
+        let limit = if cfg!(debug_assertions) {
+            std::time::Duration::from_secs(5)
+        } else {
+            std::time::Duration::from_secs(1)
+        };
+        for line in [
+            "-- ",
+            "Sent from my iPhone",
+            "Confidentiality notice",
+            "Thanks,",
+            "> q",
+            "On Mon, Ann wrote:",
+            "From: a@example.com",
+            "-----Original Message-----",
+            "----------",
+            "[cid:a@example.com",
+        ] {
+            let body = format!("{line}\n").repeat(800 * 1024 / (line.len() + 1));
+            let started = std::time::Instant::now();
+            let out = clean(&body);
+            let _ = segments(&out.clean);
+            let _ = derive_for_ai(Some(&out.clean), DEFAULT_FOR_AI_MAX_CHARS);
+            let elapsed = started.elapsed();
+            assert!(elapsed < limit, "{line:?}: {elapsed:?}");
+        }
     }
 
     #[test]

@@ -324,7 +324,8 @@ def is_forward(result: CleanResult) -> Optional[bool]:
 
 # --- forAI (§4.3.4) ------------------------------------------------------------------
 
-_CID = re.compile(r"\[cid:([^\]\s]*)\]", re.I)
+# "[" is excluded too, so a scan never runs past the next "[cid:" and the pass stays linear.
+_CID = re.compile(r"\[cid:([^\]\[\s]*)\]", re.I)
 _FORWARD_HEADER = re.compile(r"(?:From|Date|Sent|Subject|To|Cc):\s.*", re.I)
 
 

@@ -106,12 +106,17 @@ choices, not requirements.
   `clean` with `processing.cleanFallback` set: the invisible-character rule wins.
 - In every address field, entries that are not mailboxes under §4.2 (no `@` with a character
   on each side, or whitespace or a control character in the addr-spec) are skipped, not only
-  in `From`. Group syntax is flattened before that rule applies, so the first member of
-  `Team: a@example.com, b@example.com;` is a mailbox. A display name is given only for an
-  entry with `<...>`.
-- HTML ignores the self-closing flag on `<script/>`, `<style/>`, `<title/>`, `<template/>`
-  and `<head/>`, as browsers do, so the content after them is dropped. `<!-->` and `<!--->`
-  are empty comments.
+  in `From`. Entries are read as `specs/conformance/verify.py` reads them: outside quoted
+  strings, comments and angle brackets a comma or `;` ends an entry and each `:` drops the
+  text before it, so both members of `Team: a@example.com, b@example.com;` are mailboxes. A
+  display name is given only for an entry with a closed `<...>`; an unclosed `<` is ordinary
+  text.
+- HTML ignores the self-closing flag on elements other than void and SVG or MathML ones, as
+  browsers do: content after `<script/>`, `<style/>`, `<title/>`, `<template/>` or `<head/>`
+  is dropped, and `<p style="display:none"/>` opens a hidden paragraph that holds what
+  follows until the paragraph ends. `<!-->` and `<!--->` are empty comments.
+- Blockquotes nested deeper than 32 levels get no further `> ` prefix, so the text stays
+  proportional to the HTML.
 
 ## Licence
 

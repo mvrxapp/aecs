@@ -11,182 +11,126 @@ pub struct Address {
     pub email: String,
 }
 
-/// Split an address-list value into mailbox strings. Groups are flattened into their
-/// members and an empty group contributes nothing.
-fn split_mailboxes(value: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut in_quote = false;
-    let mut escaped = false;
-    let mut comment = 0usize;
-    let mut angle = false;
-    for c in value.chars() {
-        if escaped {
-            escaped = false;
-            current.push(c);
-            continue;
-        }
-        if in_quote {
-            match c {
-                '\\' => escaped = true,
-                '"' => in_quote = false,
-                _ => {}
-            }
-            current.push(c);
-            continue;
-        }
-        if comment > 0 {
-            match c {
-                '\\' => escaped = true,
-                '(' => comment += 1,
-                ')' => comment -= 1,
-                _ => {}
-            }
-            current.push(c);
-            continue;
-        }
-        match c {
-            '"' => {
-                in_quote = true;
-                current.push(c);
-            }
-            '(' => {
-                comment = 1;
-                current.push(c);
-            }
-            '<' => {
-                angle = true;
-                current.push(c);
-            }
-            '>' => {
-                angle = false;
-                current.push(c);
-            }
-            ',' | ';' if !angle => out.push(std::mem::take(&mut current)),
-            // A group's display name ends at the colon and is not an address.
-            ':' if !angle => current.clear(),
-            _ => current.push(c),
-        }
-    }
-    out.push(current);
-    out.into_iter().filter(|m| !m.trim().is_empty()).collect()
+/// Where a character of an address field stands (§4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Context {
+    Top,
+    Quoted,
+    Comment,
+    Angle,
 }
 
-/// Remove quotes (with backslash escapes) and comments, collapsing whitespace.
-fn display_text(raw: &str) -> (String, Option<String>) {
-    let mut text = String::new();
-    let mut first_comment: Option<String> = None;
-    let mut comment_text = String::new();
-    let mut comment = 0usize;
-    let mut in_quote = false;
+/// Split an address field into entries (§4.2), each a list of characters with their
+/// context. Commas and the semicolon that ends a group end an entry; a group's colon
+/// discards the group name. None of them counts inside a quoted string, a comment or
+/// angle brackets, and inside angle brackets only `>` is recognised. The closing `>` is
+/// at the top level.
+fn address_entries(value: &str) -> Vec<Vec<(char, Context)>> {
+    let mut entries = Vec::new();
+    let mut current: Vec<(char, Context)> = Vec::new();
+    let mut context = Context::Top;
+    let mut depth = 0usize;
     let mut escaped = false;
-    for c in raw.chars() {
-        if escaped {
-            escaped = false;
-            if comment > 0 {
-                comment_text.push(c);
-            } else {
-                text.push(c);
+    for c in value.chars() {
+        match context {
+            Context::Quoted => {
+                current.push((c, context));
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    context = Context::Top;
+                }
             }
-            continue;
-        }
-        if c == '\\' && (in_quote || comment > 0) {
-            escaped = true;
-            continue;
-        }
-        if comment > 0 {
-            match c {
-                '(' => comment += 1,
-                ')' => {
-                    comment -= 1;
-                    if comment == 0 {
-                        if first_comment.is_none() {
-                            first_comment = Some(std::mem::take(&mut comment_text));
-                        }
-                        continue;
+            Context::Comment => {
+                current.push((c, context));
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '(' {
+                    depth += 1;
+                } else if c == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        context = Context::Top;
                     }
                 }
-                _ => {}
             }
-            comment_text.push(c);
-            continue;
-        }
-        match c {
-            '"' => in_quote = !in_quote,
-            '(' if !in_quote => comment = 1,
-            _ => text.push(c),
-        }
-    }
-    let collapse = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let first_comment = first_comment
-        .map(|c| collapse(&c))
-        .filter(|c| !c.is_empty());
-    (collapse(&text), first_comment)
-}
-
-/// The byte range of the top-level `<...>` in a mailbox string, if any.
-fn angle_range(mailbox: &str) -> Option<(usize, usize)> {
-    let mut in_quote = false;
-    let mut escaped = false;
-    let mut comment = 0usize;
-    let mut open = None;
-    for (i, c) in mailbox.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match c {
-            '\\' if in_quote || comment > 0 => escaped = true,
-            '"' if comment == 0 => in_quote = !in_quote,
-            '(' if !in_quote => comment += 1,
-            ')' if !in_quote && comment > 0 => comment -= 1,
-            '<' if !in_quote && comment == 0 && open.is_none() => open = Some(i),
-            '>' if !in_quote && comment == 0 => {
-                if let Some(start) = open {
-                    return Some((start, i));
+            Context::Angle => {
+                if c == '>' {
+                    context = Context::Top;
+                    current.push((c, Context::Top));
+                } else {
+                    current.push((c, context));
                 }
             }
-            _ => {}
+            Context::Top => match c {
+                ',' | ';' => entries.push(std::mem::take(&mut current)),
+                ':' => current.clear(),
+                _ => {
+                    match c {
+                        '"' => context = Context::Quoted,
+                        '(' => {
+                            context = Context::Comment;
+                            depth = 1;
+                        }
+                        '<' => context = Context::Angle,
+                        _ => {}
+                    }
+                    current.push((c, context));
+                }
+            },
         }
     }
-    None
+    entries.push(current);
+    entries
 }
 
-/// Remove comments outside quoted strings, keeping the quoted strings as written.
-fn remove_comments(entry: &str) -> String {
-    let mut out = String::with_capacity(entry.len());
-    let mut comment = 0usize;
-    let mut in_quote = false;
-    let mut escaped = false;
-    for c in entry.chars() {
-        if escaped {
-            escaped = false;
-            if comment == 0 {
-                out.push(c);
-            }
-            continue;
+/// `value` without Unicode White_Space at either end (§4.2, §5).
+fn trim_white_space(value: &str) -> &str {
+    value.trim_matches(char::is_whitespace)
+}
+
+/// The addr-spec and display name of one entry (§4.2). The addr-spec is the text inside
+/// the first closed `<...>`, otherwise the entry with comments removed; either is trimmed
+/// of White_Space. The display name is the text before the `<`, comments and double
+/// quotes removed, decoded, trimmed, or `None` when empty or when there are no brackets.
+fn entry_address(entry: &[(char, Context)]) -> (String, Option<String>) {
+    if let Some(open) = entry
+        .iter()
+        .position(|&(c, k)| c == '<' && k == Context::Angle)
+    {
+        let inner: String = entry[open + 1..]
+            .iter()
+            .take_while(|&&(_, k)| k == Context::Angle)
+            .map(|&(c, _)| c)
+            .collect();
+        let inner_len = entry[open + 1..]
+            .iter()
+            .take_while(|&&(_, k)| k == Context::Angle)
+            .count();
+        if open + 1 + inner_len < entry.len() {
+            let phrase: String = entry[..open]
+                .iter()
+                .filter(|&&(c, k)| k != Context::Comment && c != '"')
+                .map(|&(c, _)| c)
+                .collect();
+            let name = decode_words(trim_white_space(&phrase)).0;
+            let name = trim_white_space(&name);
+            return (
+                trim_white_space(&inner).to_string(),
+                (!name.is_empty()).then(|| name.to_string()),
+            );
         }
-        if comment > 0 {
-            match c {
-                '\\' => escaped = true,
-                '(' => comment += 1,
-                ')' => comment -= 1,
-                _ => {}
-            }
-            continue;
-        }
-        match c {
-            '\\' if in_quote => escaped = true,
-            '"' => in_quote = !in_quote,
-            '(' if !in_quote => {
-                comment = 1;
-                continue;
-            }
-            _ => {}
-        }
-        out.push(c);
     }
-    out
+    let bare: String = entry
+        .iter()
+        .filter(|&&(_, k)| k != Context::Comment)
+        .map(|&(c, _)| c)
+        .collect();
+    (trim_white_space(&bare).to_string(), None)
 }
 
 /// Whether an addr-spec is a mailbox (§4.2): no whitespace or control character, and an
@@ -200,40 +144,25 @@ pub fn is_mailbox(addr_spec: &str) -> bool {
             .any(|(i, c)| c == '@' && i > 0 && i + 1 < addr_spec.len())
 }
 
-/// One entry of an address list (§4.2). Its addr-spec is the text inside its `<...>`,
-/// otherwise the entry with comments removed, trimmed. An entry whose addr-spec is not a
-/// mailbox is skipped.
-fn parse_mailbox(entry: &str) -> Option<Address> {
-    let (email, name) = match angle_range(entry) {
-        Some((start, end)) => {
-            let (name, _) = display_text(&entry[..start]);
-            (entry[start + 1..end].to_string(), Some(name))
-        }
-        None => {
-            let (_, comment) = display_text(entry);
-            (remove_comments(entry).trim().to_string(), comment)
-        }
-    };
-    if !is_mailbox(&email) {
-        return None;
-    }
-    let name = name
-        .map(|n| decode_words(&n).0.trim().to_string())
-        .filter(|n| !n.is_empty());
-    Some(Address { name, email })
-}
-
-/// The addr-spec of the first mailbox in a `From` value (§4.2, §5.5), if any.
+/// The first mailbox in a `From` value (§4.2, §5.5), if any.
 pub fn first_mailbox(value: &str) -> Option<Address> {
-    parse_address_list(value).into_iter().next()
+    address_entries(value)
+        .iter()
+        .find_map(|entry| mailbox(entry))
 }
 
-/// Parse an address-list header value. Unparseable members are skipped.
+/// The mailboxes of an address-list header value, in order. Other entries are skipped.
 pub fn parse_address_list(value: &str) -> Vec<Address> {
-    split_mailboxes(value)
+    address_entries(value)
         .iter()
-        .filter_map(|m| parse_mailbox(m))
+        .filter_map(|entry| mailbox(entry))
         .collect()
+}
+
+/// The entry as an [`Address`] when its addr-spec is a mailbox.
+fn mailbox(entry: &[(char, Context)]) -> Option<Address> {
+    let (email, name) = entry_address(entry);
+    is_mailbox(&email).then_some(Address { name, email })
 }
 
 #[cfg(test)]
@@ -250,11 +179,14 @@ mod tests {
     #[test]
     fn mailboxes_and_names() {
         assert_eq!(
-            parse_address_list("\"Doe, Jane\" <jane@x.example>, bob@x.example (Bob B), <c@x>"),
+            parse_address_list(
+                "\"Doe, Jane\" <jane@example.com>, bob@example.com (Bob B), <c@example.com>"
+            ),
             vec![
-                a(Some("Doe, Jane"), "jane@x.example"),
-                a(Some("Bob B"), "bob@x.example"),
-                a(None, "c@x")
+                a(Some("Doe, Jane"), "jane@example.com"),
+                // Without angle brackets there is no display name; a comment is not one.
+                a(None, "bob@example.com"),
+                a(None, "c@example.com")
             ]
         );
         assert_eq!(
@@ -287,15 +219,90 @@ mod tests {
         // Without angle brackets, comments are removed and quoted strings stay.
         assert_eq!(
             first_mailbox(" \"j.d\"@example.com (J (D)) "),
-            Some(a(Some("J (D)"), "\"j.d\"@example.com"))
+            Some(a(None, "\"j.d\"@example.com"))
         );
         // The text inside the brackets is the addr-spec as written.
         assert_eq!(
             first_mailbox("<@relay.example.com:u@example.com>"),
             Some(a(None, "@relay.example.com:u@example.com"))
         );
-        assert_eq!(first_mailbox("A < a@example.com >"), None);
         assert_eq!(first_mailbox("Undisclosed senders:;"), None);
+    }
+
+    /// §4.2: trimming removes Unicode White_Space from both ends, inside `<...>` too.
+    #[test]
+    fn white_space_is_trimmed_inside_brackets() {
+        assert_eq!(
+            first_mailbox("A < a@example.com >"),
+            Some(a(Some("A"), "a@example.com"))
+        );
+        assert_eq!(
+            first_mailbox("<\u{3000}a@example.com\u{a0}>"),
+            Some(a(None, "a@example.com"))
+        );
+        assert_eq!(
+            first_mailbox("\u{2003}b@example.com\u{85}"),
+            Some(a(None, "b@example.com"))
+        );
+        // Whitespace inside the addr-spec still makes it no mailbox.
+        assert_eq!(first_mailbox("< a @example.com >"), None);
+        assert_eq!(first_mailbox("a @example.com"), None);
+    }
+
+    /// §4.2: inside `<...>` only `>` is recognised, so commas, colons, quotes and
+    /// parentheses there are part of the addr-spec.
+    #[test]
+    fn only_the_closing_bracket_counts_inside_brackets() {
+        assert_eq!(
+            parse_address_list("<a,b@example.com>, <c(d)@example.com>"),
+            vec![a(None, "a,b@example.com"), a(None, "c(d)@example.com")]
+        );
+        // A second `<` inside the brackets is text, and the first `>` ends them.
+        assert_eq!(
+            first_mailbox("<<a@example.com>>"),
+            Some(a(None, "<a@example.com"))
+        );
+        // Only the first `<...>` of an entry is used.
+        assert_eq!(
+            first_mailbox("A <a@example.com> <b@example.com>"),
+            Some(a(Some("A"), "a@example.com"))
+        );
+    }
+
+    /// An unclosed `<` is not bracketed: the whole entry, comments removed, is the
+    /// addr-spec, so it is a mailbox only if that text is.
+    #[test]
+    fn an_unclosed_bracket_reads_the_whole_entry() {
+        assert_eq!(
+            first_mailbox("<a@example.com"),
+            Some(a(None, "<a@example.com"))
+        );
+        assert_eq!(first_mailbox("Al <a@example.com"), None);
+        // The unclosed bracket swallows the rest of the field, commas included.
+        assert_eq!(parse_address_list("<a@example.com, b@example.com"), vec![]);
+    }
+
+    /// The display name keeps backslashes and internal spacing; only double quotes and
+    /// comments are removed, then encoded words are decoded and the name is trimmed.
+    #[test]
+    fn display_names() {
+        assert_eq!(
+            first_mailbox("\"a\\\"b\" <q@example.com>"),
+            Some(a(Some("a\\b"), "q@example.com"))
+        );
+        assert_eq!(
+            first_mailbox("Jo  (x) Doe <j@example.com>"),
+            Some(a(Some("Jo   Doe"), "j@example.com"))
+        );
+        assert_eq!(
+            first_mailbox("\"\" <e@example.com>"),
+            Some(a(None, "e@example.com"))
+        );
+        // Decoded text never supplies a delimiter.
+        assert_eq!(
+            parse_address_list("=?utf-8?q?a=2C_b?= <ab@example.com>"),
+            vec![a(Some("a, b"), "ab@example.com")]
+        );
     }
 
     #[test]
@@ -305,6 +312,30 @@ mod tests {
             vec![a(None, "a@x"), a(Some("B"), "b@x"), a(None, "c@x")]
         );
         assert!(parse_address_list("undisclosed-recipients:;").is_empty());
+        // The specification's own example.
+        assert_eq!(
+            parse_address_list("Team: a@example.com, b@example.com;"),
+            vec![a(None, "a@example.com"), a(None, "b@example.com")]
+        );
+        assert_eq!(
+            parse_address_list("Team:;, b@example.com"),
+            vec![a(None, "b@example.com")]
+        );
+        // A second `:` discards the text before it again.
+        assert_eq!(
+            parse_address_list("Outer: Inner: a@example.com;"),
+            vec![a(None, "a@example.com")]
+        );
+        // A `;` ends an entry outside a group too.
+        assert_eq!(
+            parse_address_list("a@example.com; b@example.com"),
+            vec![a(None, "a@example.com"), a(None, "b@example.com")]
+        );
+        // Colons and semicolons inside quotes, comments and brackets do not count.
+        assert_eq!(
+            parse_address_list("\"x:y;\" (p:q;) <a@example.com>"),
+            vec![a(Some("x:y;"), "a@example.com")]
+        );
         assert!(parse_address_list("").is_empty());
     }
 
