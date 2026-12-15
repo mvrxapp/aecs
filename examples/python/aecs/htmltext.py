@@ -1040,7 +1040,9 @@ def parse_html(markup: str) -> Tuple[TreeBuilder, bool, str]:
                 if node is None:
                     continue
             if name == "plaintext":
-                text(s[i:].replace("\0", "\ufffd"), node)
+                # The tree builder stays in "in body", so this text reconstructs the active
+                # formatting elements like any other text (a hidden one stays hidden).
+                text(s[i:].replace("\0", "\ufffd"))
                 break
             if name in RAWTEXT_ELEMENTS or name in RCDATA_ELEMENTS or name == "script":
                 stop = _script_end(s, i) if name == "script" else _raw_text_end(s, i, name)

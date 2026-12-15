@@ -9,7 +9,7 @@ AECS-1 follows semantic versioning (`MAJOR.MINOR.PATCH`):
 - A MINOR release MAY add optional fields and MAY tighten requirements on any other field. For `messageId`, `threadId`, `metadata.date` and `metadata.timestamp` it MAY only narrow: where the previous version allowed more than one result for an input (an undefined case, a SHOULD or a MAY), it MAY require one of them. It MUST NOT change any of the four for an input where the previous version required exactly one result. Every narrowing MUST be listed in [§8.1](/aecs/specs/aecs-1/10-versioning/#81-release-history).
 - Any other change requires a new MAJOR version.
 
-The cut tags of [§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html) are reserved for refinement: a later MINOR version MAY model one of those constructs in place of cutting at it. That changes `content.text`, `clean`, `forAI` and `segments` only for an HTML leaf that contains a cut tag, and such a leaf always carries `hidden-content`.
+The cut tags of [§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html) are reserved for refinement: a later MINOR version MAY model one of those constructs in place of cutting at it. That changes `content.text`, `clean`, `forAI`, `segments` and the presence of `hidden-content` in `processing.warnings` only for an HTML leaf that contains a cut tag, and in this version such a leaf always carries `hidden-content`.
 
 `processing.specVersion` records MAJOR.MINOR (for example `"1.2"`).
 

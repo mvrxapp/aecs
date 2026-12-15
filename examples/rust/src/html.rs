@@ -1809,7 +1809,9 @@ fn parse_html(markup: &str) -> Parsed {
             };
             let name = tag.name.as_str();
             if name == "plaintext" {
-                tree.text(nul_to_replacement(&s[i..]), Some(node));
+                // The tree builder stays in "in body", so this text reconstructs the active
+                // formatting elements like any other text (a hidden one stays hidden).
+                tree.text(nul_to_replacement(&s[i..]), None);
                 break;
             }
             if is_rawtext(name) || is_rcdata(name) || name == "script" {

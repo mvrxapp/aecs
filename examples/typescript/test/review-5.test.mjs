@@ -27,3 +27,24 @@ test("table text pending at a cut tag is kept", () => {
     assert.equal(out.hidden, true, html);
   }
 });
+
+// Review round 6: parse5 departures from the HTML Standard that would show hidden text.
+test("a table section end tag not in scope leaves a hidden row open", () => {
+  for (const html of [
+    "<table><tr hidden></tfoot><td>SECRET</td></tr></table>",
+    "<table><tfoot><tr hidden></tbody><td>SECRET",
+  ]) {
+    const out = renderHtml(html);
+    assert.ok(!out.text.includes("SECRET"), html);
+    assert.equal(out.hidden, true, html);
+  }
+  assert.equal(renderHtml("<table><tbody><tr><td>A</td></tbody><tr><td>B</td></table>").text.replace(/\s+/g, " ").trim(), "A B");
+});
+
+test("search is a special element", () => {
+  for (const html of ["<span><search hidden></span>SECRET", "<b><search hidden></b>SECRET", "<ul><li><search style=\"display:none\"><li>SECRET</li>"]) {
+    const out = renderHtml(html);
+    assert.ok(!out.text.includes("SECRET"), html);
+    assert.equal(out.hidden, true, html);
+  }
+});

@@ -77,7 +77,7 @@ The same body at several levels. A producer SHOULD populate every level it can. 
 | `rawFull` | The complete original message: headers, MIME structure and encodings, exactly as received. |
 | `rawFullEncoding` | How `rawFull` carries the octets: `"utf8"` or `"base64"`. Absent or `null` means `"utf8"`. |
 | `raw` | **Deprecated; to be removed in 2.0.** The selected body part after transfer and charset decoding, before line-ending normalisation or HTML conversion. Quoted history is retained. |
-| `html` | The HTML body ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)), decoded to Unicode and otherwise unaltered. `null` when the message has no HTML body. |
+| `html` | The HTML body ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)), decoded to Unicode, with LF line endings (each CRLF and each bare CR becomes LF), and otherwise unaltered. `null` when the message has no HTML body. |
 | `text` | The plain-text body ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)), decoded, with LF line endings. Quoted history and signatures are retained. |
 | `clean` | `text` with quoted history and signatures removed under [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation). |
 | `forAI` | A bounded rendering of `clean` for model input ([§4.3.4](/aecs/specs/aecs-1/06-field-definitions/#434-forai)). |
@@ -232,7 +232,7 @@ Registered warnings:
 | `malformed-mime` | A header line or the MIME structure was malformed ([§4.2](/aecs/specs/aecs-1/06-field-definitions/#42-metadata), [§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)). |
 | `body-truncated` | The producer stopped reading the body at a limit: size, MIME depth or part count ([§4.3.2](/aecs/specs/aecs-1/06-field-definitions/#432-body-selection)). |
 | `opaque-body` | No text body could be selected, for example undecrypted content. |
-| `hidden-content` | HTML contained content hidden from a human reader, dropped from the derived text ([§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html)). |
+| `hidden-content` | HTML contained content hidden from a human reader, or content after a cut tag, dropped from the derived text ([§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html)). |
 | `alternative-mismatch` | `text/plain` and `text/html` alternatives differ materially in visible text ([§7.1](/aecs/specs/aecs-1/09-security-considerations/#71-producer-requirements)). |
 
 Other warnings MUST use the `x_` prefix ([§9](/aecs/specs/aecs-1/11-extensibility/)). Consumers MUST ignore warnings they do not recognise.

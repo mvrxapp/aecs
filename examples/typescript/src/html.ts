@@ -343,6 +343,33 @@ function parseDocument(html: string): { document: P5Document; truncated: boolean
       doctype = null;
     }
   };
+  // Two places where parse5 7.3.0 departs from the HTML Standard and would show hidden text.
+  // `search` is a special element, so end tags and list items do not close across it.
+  const internals = parser as unknown as {
+    _isSpecialElement(element: DefaultTreeAdapterTypes.Element, id: HTML.TAG_ID): boolean;
+    insertionMode: number;
+    originalInsertionMode: number;
+  };
+  const isSpecialElement = internals._isSpecialElement;
+  internals._isSpecialElement = function (this: typeof parser, element, id) {
+    if (id === HTML.TAG_ID.SEARCH && element.namespaceURI === HTML.NS.HTML) return true;
+    return isSpecialElement.call(this, element, id);
+  };
+  // In a row, `</tbody>`, `</tfoot>` and `</thead>` are ignored when no element of that name is
+  // in table scope. parse5 also closes the row when the tr is in scope; passing the token on as
+  // `</col>`, which "in row" ignores, keeps the Standard's result and still flushes pending
+  // table text. These are parse5's InsertionMode values for "in table text" and "in row".
+  const IN_TABLE_TEXT = 9;
+  const IN_ROW = 13;
+  const onEndTag = parser.onEndTag;
+  parser.onEndTag = function (this: typeof parser, token: Token.TagToken) {
+    const mode = internals.insertionMode === IN_TABLE_TEXT ? internals.originalInsertionMode : internals.insertionMode;
+    const section = token.tagID === HTML.TAG_ID.TBODY || token.tagID === HTML.TAG_ID.TFOOT || token.tagID === HTML.TAG_ID.THEAD;
+    if (mode === IN_ROW && section && !this.openElements.hasInTableScope(token.tagID)) {
+      token = { ...token, tagName: "col", tagID: HTML.TAG_ID.COL };
+    }
+    onEndTag.call(this, token);
+  };
   const onStartTag = parser.onStartTag;
   parser.onStartTag = function (this: typeof parser, token: Token.TagToken) {
     if (CUT_TAGS.has(token.tagName)) {
