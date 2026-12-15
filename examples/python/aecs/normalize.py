@@ -102,7 +102,7 @@ def _processing(warnings: List[str], processed_at: Optional[str], **extra: Any) 
 
 def _minimal(octets: bytes, warnings: _Warnings, processed_at: Optional[str]) -> JSON:
     """The smallest conformant object, built without the email package."""
-    fields, _ = header_fields(octets)
+    fields, _, _ = header_fields(octets)
     first = first_fields(fields)
     if any(fallback for _, _, fallback in fields):
         warnings.add("charset-fallback")
@@ -445,7 +445,7 @@ def _parser_header(octets: bytes) -> bytes:
     lines that follow as body. A field whose trimmed name the email package cannot read
     has no MIME meaning and is left out. The result is no longer than the section.
     """
-    fields, _, _ = scan_header_section(octets)
+    fields, _, _, _ = scan_header_section(octets)
     lines = []
     for name, value in fields:
         raw_name = name.encode("latin-1")
@@ -461,7 +461,9 @@ def _normalize(octets: bytes, warnings: _Warnings, received_at: Any, for_ai_limi
                max_body_bytes: Optional[int], processed_at: Optional[str]) -> JSON:
     raw_full, raw_full_encoding = _raw_full(octets)
     # The header section is bounded first, in linear time; past a limit this raises.
-    fields, body_start = header_fields(octets)
+    fields, body_start, skipped_line = header_fields(octets)
+    if skipped_line:
+        warnings.add("malformed-mime")
     first = first_fields(fields)
     if any(fallback for _, _, fallback in fields):
         warnings.add("charset-fallback")

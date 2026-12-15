@@ -112,6 +112,19 @@ for (const [name, fixture] of await fixtures("messages")) {
   for (const warning of fixture.expected.warningsInclude ?? []) {
     if (!email?.processing?.warnings?.includes(warning)) problems.push(`warnings: missing ${warning}`);
   }
+  const texts = {
+    text: email?.content?.text ?? "",
+    clean: email?.content?.clean ?? "",
+    forAI: email?.content?.forAI ?? "",
+  };
+  for (const needle of fixture.expected.textMustContain ?? []) {
+    if (!texts.text.includes(needle)) problems.push(`text lacks: ${needle}`);
+  }
+  for (const needle of fixture.expected.textMustNotContain ?? []) {
+    for (const [field, value] of Object.entries(texts)) {
+      if (value.includes(needle)) problems.push(`${field} keeps: ${needle}`);
+    }
+  }
   if (email) problems.push(...schemaProblems(email));
   record(`messages/${name}`, response, problems);
 }

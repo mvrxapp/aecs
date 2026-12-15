@@ -45,22 +45,24 @@ RawField = Tuple[str, bytes]  # (lowercased name, raw value octets, unfolded)
 
 def scan_header_section(octets: bytes, start: int = 0, max_bytes: int = MAX_HEADER_BYTES,
                         max_fields: int = MAX_HEADER_FIELDS
-                        ) -> Tuple[List[RawField], int, bool]:
+                        ) -> Tuple[List[RawField], int, bool, bool]:
     """Read one header section of ``octets`` from ``start``, in linear time.
 
     §4.2: a line ends at CRLF or at a bare LF; a bare CR is part of the value. A line that
     starts with space or tab continues the previous field (unfolding). A line with no colon
-    is skipped. Returns the fields, the offset of the body and whether a limit was hit (the
-    section is then incomplete). Reading stops as soon as a limit is passed.
+    is skipped. Returns the fields, the offset of the body, whether a limit was hit (the
+    section is then incomplete) and whether a line was skipped (``malformed-mime``).
+    Reading stops as soon as a limit is passed.
     """
     fields: List[Tuple[str, List[bytes]]] = []
+    skipped = False
     pos = start
     size = len(octets)
     while pos < size:
         end = octets.find(b"\n", pos)
         line_end = end + 1 if end >= 0 else size
         if line_end - start > max_bytes:
-            return [], line_end, True
+            return [], line_end, True, skipped
         line = octets[pos:end] if end >= 0 else octets[pos:]
         if end >= 0 and line.endswith(b"\r"):
             line = line[:-1]
@@ -71,20 +73,23 @@ def scan_header_section(octets: bytes, start: int = 0, max_bytes: int = MAX_HEAD
             fields[-1][1].append(line)
         elif b":" in line:
             if len(fields) >= max_fields:
-                return [], pos, True
+                return [], pos, True, skipped
             name, value = line.split(b":", 1)
             fields.append((name.strip(b" \t").decode("latin-1").lower(), [value]))
-    return [(name, b"".join(parts)) for name, parts in fields], pos, False
+        else:
+            skipped = True
+    return [(name, b"".join(parts)) for name, parts in fields], pos, False, skipped
 
 
-def header_fields(octets: bytes) -> Tuple[List[Field], int]:
-    """The message's header fields, each decoded on its own, and the offset of the body.
+def header_fields(octets: bytes) -> Tuple[List[Field], int, bool]:
+    """The message's header fields, each decoded on its own, the offset of the body, and
+    whether a header line was skipped (§4.2 then requires ``malformed-mime``).
 
     Each field is decoded as UTF-8 (RFC 6532), else windows-1252 with a charset fallback.
     Raises :class:`HeaderLimitError` when the header section passes ``MAX_HEADER_BYTES`` or
     ``MAX_HEADER_FIELDS``.
     """
-    fields, body_start, limited = scan_header_section(octets)
+    fields, body_start, limited, skipped = scan_header_section(octets)
     if limited:
         raise HeaderLimitError(
             f"header section exceeds {MAX_HEADER_BYTES} octets or {MAX_HEADER_FIELDS} fields")
@@ -94,7 +99,7 @@ def header_fields(octets: bytes) -> Tuple[List[Field], int]:
             decoded.append((name, value.decode("utf-8"), False))
         except UnicodeDecodeError:
             decoded.append((name, decode_windows_1252(value), True))
-    return decoded, body_start
+    return decoded, body_start, skipped
 
 
 def first_fields(fields: List[Field]) -> dict:

@@ -128,7 +128,7 @@ pub struct HeaderSection {
 /// Parse a header section into fields, in order (§4.2). A line that starts with a space or
 /// tab continues the previous field; with no previous field it is read like any other
 /// line. A line with a colon is a field whose name is the text before the first colon,
-/// spaces and tabs trimmed. Any other line is skipped. Reading stops at the header-size
+/// spaces and tabs trimmed. Any other line is skipped with `malformed-mime`. Reading stops at the header-size
 /// bound, and the section is then marked truncated.
 pub fn parse_headers(section: &[u8], problems: &mut Problems) -> HeaderSection {
     let mut raw: Vec<(String, Vec<u8>)> = Vec::new();
@@ -150,6 +150,7 @@ pub fn parse_headers(section: &[u8], problems: &mut Problems) -> HeaderSection {
             }
         }
         let Some(colon) = line.iter().position(|&b| b == b':') else {
+            problems.malformed_mime = true;
             continue;
         };
         octets += line.len() + 1;
@@ -1196,7 +1197,9 @@ mod tests {
     fn names_and_values(section: &[u8]) -> Vec<(String, String)> {
         let mut p = Problems::default();
         let headers = parse_headers(section, &mut p).headers;
-        assert_eq!(p, Problems::default(), "no warning for {section:?}");
+        // A skipped line adds malformed-mime (checked in `skipped_lines_warn`); nothing else.
+        p.malformed_mime = false;
+        assert_eq!(p, Problems::default(), "no other warning for {section:?}");
         headers.into_iter().map(|h| (h.name, h.value)).collect()
     }
 
@@ -1207,8 +1210,8 @@ mod tests {
             .collect()
     }
 
-    /// §4.2: a header line that is neither a field nor a continuation is skipped without a
-    /// warning, and reading goes on, so a later Message-ID is still found.
+    /// §4.2: a header line that is neither a field nor a continuation is skipped with
+    /// `malformed-mime`, and reading goes on, so a later Message-ID is still found.
     #[test]
     fn non_field_lines_are_skipped() {
         assert_eq!(
@@ -1225,6 +1228,20 @@ mod tests {
             names_and_values(b"X Y : 1\r\n: 2\r\n"),
             pairs(&[("x y", "1"), ("", "2")])
         );
+    }
+
+    /// §4.2: a skipped header line adds `malformed-mime`; a clean section adds nothing.
+    #[test]
+    fn skipped_lines_warn() {
+        let mut p = Problems::default();
+        parse_headers(b"From: a@example.com\r\ngarbage\r\n", &mut p);
+        assert!(p.malformed_mime);
+        let mut p = Problems::default();
+        parse_headers(b"  junk\r\nTo: b@example.com\r\n", &mut p);
+        assert!(p.malformed_mime);
+        let mut p = Problems::default();
+        parse_headers(b" Subject: hi\r\n\tmore\r\nTo: b@example.com\r\n", &mut p);
+        assert!(!p.malformed_mime);
     }
 
     /// §4.2: a line that starts with whitespace and has no field before it is read like

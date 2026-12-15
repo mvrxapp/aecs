@@ -160,7 +160,7 @@ class Addresses(unittest.TestCase):
         for _ in range(5000):
             value = "".join(rnd.choice(tokens) for _ in range(rnd.randint(0, 12)))
             with self.subTest(value=value):
-                self.assertEqual(self.first(value), VERIFY.metadata_from(value))
+                self.assertEqual(self.first(value), VERIFY.metadata_from(value)[0])
 
 
 class ReadAsVerify(unittest.TestCase):
@@ -197,7 +197,7 @@ class ReadAsVerify(unittest.TestCase):
         email = self.check(message("From: a@example.com", "garbage", "Message-ID: <a@example.com>"))
         self.assertEqual(email["messageId"], "a@example.com")
         self.assertEqual(email["content"]["text"], "Hello.\n")
-        self.assertNotIn("malformed-mime", email["processing"]["warnings"])
+        self.assertIn("malformed-mime", email["processing"]["warnings"])
         # A field after the skipped line still shapes the MIME walk.
         email = self.check(message("From: a@example.com", "garbage", "Content-Type: text/html",
                                    "Message-ID: <h@example.com>", body=b"<b>Hi</b>"))
@@ -206,7 +206,7 @@ class ReadAsVerify(unittest.TestCase):
                                    "Content-Type: multipart/mixed; boundary=b",
                                    body=b"--b\r\nContent-Type: text/plain\r\n\r\nhi\r\n--b--\r\n"))
         self.assertEqual(email["content"]["text"], "hi")
-        self.assertEqual(email["processing"]["warnings"], ["message-id-synthesized"])
+        self.assertEqual(email["processing"]["warnings"], ["malformed-mime", "message-id-synthesized"])
 
     def test_leading_whitespace_first_line(self):
         email = self.check(message(" X: y", "From: a@example.com", "Message-ID: <a@example.com>"))
