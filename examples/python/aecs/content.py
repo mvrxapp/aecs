@@ -27,29 +27,33 @@ Line = Tuple[str, str]  # (text, kind)
 
 # --- invisible characters (§4.3.4) --------------------------------------------------
 
+# C0 controls except tab and LF, DEL and C1 controls (MUST, step 1).
+_CONTROLS = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # Tag characters are kept only in an emoji tag sequence: U+1F3F4, 3 to 6 tag digits or
-# lowercase tag letters, then CANCEL TAG (U+E007F). Every other Tag character goes.
+# lowercase tag letters, then CANCEL TAG (U+E007F). Every other Tag character goes (step 2).
 _TAGS = re.compile(
     "(?P<sequence>\U0001F3F4[\U000E0030-\U000E0039\U000E0061-\U000E007A]{3,6}\U000E007F)"
     "|[\U000E0000-\U000E007F]"
 )
-# C0 controls except tab and LF, DEL and C1 controls (MUST).
-_CONTROLS = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
-# A variation selector that directly follows another one (MUST): at most one per base.
+# A variation selector that directly follows another one (MUST, step 3): at most one per base.
 _SELECTOR = "\ufe00-\ufe0f\U000E0100-\U000E01EF"
 _SELECTOR_RUN = re.compile(f"([{_SELECTOR}])[{_SELECTOR}]+")
-# Bidirectional controls, U+200B, U+2060 and U+FEFF (SHOULD).
-_INVISIBLE = re.compile("[\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]")
+# Bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), U+200B,
+# U+2060 and U+FEFF (SHOULD), removed before step 3.
+_INVISIBLE = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]")
 
 
 def remove_invisible(value: str) -> str:
     """Apply the invisible-character rule (§4.3.4). U+200C and U+200D are kept.
 
-    Removals come first, so a variation selector run that they expose is collapsed too.
-    Each step is one regular-expression pass, linear in the length of ``value``.
+    The steps run in the order §4.3.4 gives, each on the result of the one before: controls
+    first, so a control inside an emoji tag sequence does not break it; then Tag characters;
+    then the optional removals; then variation selector runs, including runs the earlier
+    removals expose. Each step is one regular-expression pass, linear in ``value``.
     """
+    value = _CONTROLS.sub("", value)
     value = _TAGS.sub(lambda match: match.group("sequence") or "", value)
-    value = _INVISIBLE.sub("", _CONTROLS.sub("", value))
+    value = _INVISIBLE.sub("", value)
     return _SELECTOR_RUN.sub(r"\1", value)
 
 

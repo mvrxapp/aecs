@@ -97,11 +97,15 @@ identifiers. They are seeded and deterministic. Run them longer with
 These are places where AECS-1 leaves a choice to the producer, or where its text can be
 read more than one way. They are this crate's choices, not requirements.
 
-- **Bounds.** A header section is read up to 2,000 fields and 256 KiB of field lines. Over
-  that, the message header fails `normalize`; a part header keeps the fields read so far
-  and adds `body-truncated`. MIME nesting is followed 32 deep (a deeper multipart becomes
-  one attachment) and at most 4,096 parts are read; either limit adds `body-truncated`.
-  The body size is not bounded.
+- **Bounds.** A header section is read up to 2,000 fields and 256 KiB of header lines
+  (skipped lines included). Over that, the message header fails `normalize`; a part header
+  keeps the fields read so far and adds `body-truncated`. MIME nesting is followed 32 deep
+  (a deeper multipart becomes one attachment) and at most 4,096 parts are read; either
+  limit adds `body-truncated`. The body size is not bounded. The HTML tree builder's walks
+  over its open elements are counted against a budget linear in the HTML's size (32 steps
+  an octet, plus a million); markup built to exceed it stops the parse there, drops the
+  rest of that HTML and adds `body-truncated`. Ordinary nesting, even 100,000 deep, stays
+  well inside it.
 - **`multipart/alternative`.** When several alternatives qualify, the first is selected.
   Non-text leaves inside an unselected alternative (for example images in its
   `multipart/related`) are attachments.
@@ -117,11 +121,15 @@ read more than one way. They are this crate's choices, not requirements.
   words becomes two replacement characters. A word that is not strictly valid (a `Q`
   escape that is not two hex digits, base64 with wrong padding) stays literal; a word in
   an unknown charset is decoded as no charset and adds `charset-fallback`.
-- **Header lines.** A line that is neither a field nor a continuation is skipped without a
-  warning. A line that starts with whitespace before any field is read as an ordinary line.
-- **Hidden HTML.** An unclosed hidden element ends where an HTML parser would end it (at
-  the end of an element around it, or for `<p>` at a paragraph-closing tag), and a
-  self-closing slash on an element that is not void is ignored, as in HTML.
+- **Header lines.** A line that is neither a field nor a continuation is skipped with
+  `malformed-mime`, in part headers too. A line that starts with whitespace before any
+  field is read as an ordinary line.
+- **Hidden HTML.** Which element text belongs to is decided by the parts of the WHATWG
+  tree construction algorithm that decide hiding, ported from the conformance checker:
+  scope rules for end tags, implied end tags, raw text elements, foster parenting,
+  reopened formatting elements and the adoption agency algorithm. Quirks mode, `<select>`,
+  template contents and foreign content are not modelled. Inline styles of `font-size` or
+  `opacity` zero are treated as hidden too (a SHOULD).
 - **Quoted HTML.** `<blockquote>` nesting deeper than 32 is written with 32 `> ` prefixes,
   so a run of unclosed blockquotes cannot make the text grow quadratically.
 - **`security`.** Only `sourceDigest` is populated, because it is the only fact this

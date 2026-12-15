@@ -1,49 +1,60 @@
-"""Text rendering of an HTML body (AECS-1 §4.3.3)."""
+"""Text rendering of an HTML body (AECS-1 §4.3.3).
+
+Which element each piece of text belongs to is decided as the WHATWG HTML parsing algorithm
+decides it, with scripting disabled. This module implements the parts of that algorithm that
+decide hiding, as specs/conformance/verify.py does: the tokenizer (tags, attributes, comments,
+character references, raw text and script data), the stack of open elements with the scope
+rules for end tags, the start tags that close open elements, the head, html and body elements,
+the form element pointer, foster parenting around tables, the list of active formatting
+elements and the adoption agency algorithm. It does not model quirks mode, templates' separate
+contents, ``<select>``, foreign content (apart from self-closing tags) or frameset.
+
+Standard library only, and independent of ``html.parser``, whose raw-text and comment handling
+changed between Python 3.11 and 3.13. The named character references come from
+``html.entities.html5``, the WHATWG table.
+
+Bounds: at most ``MAX_OPEN_ELEMENTS`` elements are open at once. Past that the rest of the
+markup is not rendered (``Rendering.truncated``) and is scanned only for ``<html>`` and
+``<body>`` attributes, which apply to the whole document. Every scope test is a constant number
+of lookups, so the work is linear in the input; only the adoption agency algorithm, which a
+browser also runs in time proportional to the stack, costs up to that limit per end tag.
+"""
 
 from __future__ import annotations
 
+import html.entities
 import re
-from html.parser import HTMLParser
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-# Content that never appears in text, whatever its attributes.
-SKIP = {"head", "title", "style", "script", "template"}
-VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
-        "source", "track", "wbr"}
-BLOCK = {"address", "article", "aside", "blockquote", "caption", "center", "dd", "details",
-         "dialog", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1",
-         "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre",
-         "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul"}
-PARAGRAPH = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol", "dl", "pre"}
-HEAD_CONTENT = {"title", "style", "script", "meta", "link", "base", "noscript", "template"}
-# Elements an opening tag closes implicitly, and the tags that bound the search for them.
-IMPLICIT_CLOSE = {
-    "li": ({"li"}, {"ul", "ol"}),
-    "dt": ({"dt", "dd"}, {"dl"}),
-    "dd": ({"dt", "dd"}, {"dl"}),
-    "tr": ({"tr", "td", "th"}, {"table"}),
-    "td": ({"td", "th"}, {"tr", "table"}),
-    "th": ({"td", "th"}, {"tr", "table"}),
-    "option": ({"option"}, {"select"}),
-}
-
-_SPACE = re.compile(r"[ \t\n\r\f\v]+")
-_ABRUPT_COMMENT = re.compile(r"<!---?>")
 # Blockquote depth past which lines get no further "> " prefix, so the output of deeply
 # nested quotes stays proportional to the input.
 MAX_QUOTE_DEPTH = 32
-# Inside these, the self-closing flag is honoured (foreign content); elsewhere HTML ignores it.
-FOREIGN = {"svg", "math"}
+# Open elements at once. Browsers nest deeper, but no real message comes near this.
+MAX_OPEN_ELEMENTS = 512
 
-_ASCII_WS = " \t\n\f\r"
+# --- hiding (§4.3.3) ---------------------------------------------------------------------
+
+HIDING_DECLARATIONS = {("display", "none"), ("visibility", "hidden")}
+# Content that is never text: no warning when it is left out.
+EXCLUDED_ELEMENTS = {"head", "title", "style", "script", "template"}
+# Elements whose content a browser never renders: their text is hidden content.
+UNRENDERED_CONTENT = {"datalist", "noembed", "noframes", "rp", "iframe", "object", "canvas", "video",
+                      "audio"}
+_ASCII_WS = "\t\n\f\r "
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-_IMPORTANT = re.compile(r"![ \t\n\f\r]*important$", re.I)
+_IMPORTANT = re.compile(r"![\t\n\f\r ]*important\Z", re.IGNORECASE | re.ASCII)
+# SHOULD (§4.3.3): font-size 0 with any unit, and opacity 0.
 _ZERO = re.compile(r"0(?:\.0+)?(?:[a-z]+|%)?")
 _ZERO_OPACITY = re.compile(r"0(?:\.0+)?%?")
+_HEX_DIGITS = set("0123456789ABCDEFabcdef")
+# Unicode White_Space (§5): hidden content counts only when it holds another character.
+_WHITE_SPACE = ("\t\n\v\f\r \u0085        "
+                "         　")
 
 
 def _strip_css_comments(style: str) -> str:
-    """Remove CSS comments: ``/*`` to the next ``*/``, or to the end when unterminated."""
+    """Remove each ``/* ... */``; a comment with no ``*/`` runs to the end of the value."""
     out: List[str] = []
     pos = 0
     while True:
@@ -58,20 +69,57 @@ def _strip_css_comments(style: str) -> str:
         pos = end + 2
 
 
-def _hides(style: str) -> bool:
-    """True when an inline style hides its element (§4.3.3): comments removed, declarations
-    split on ``;`` and at their first ``:``, ASCII whitespace and ``!important`` trimmed,
-    names and values compared ASCII case-insensitively."""
+def _css_unescape(value: str) -> str:
+    """CSS escapes: ``\\`` and one to six hex digits is that code point (U+FFFD for 0, a
+    surrogate or above U+10FFFF), and one whitespace character after the digits is consumed
+    (CR LF counts as one); ``\\`` and any other character is that character. A ``\\`` before a
+    line break or at the end is kept as written."""
+    if "\\" not in value:
+        return value
+    out: List[str] = []
+    i, n = 0, len(value)
+    while i < n:
+        slash = value.find("\\", i)
+        if slash < 0:
+            out.append(value[i:])
+            break
+        out.append(value[i:slash])
+        i = slash
+        if i + 1 >= n or value[i + 1] in "\n\r\f":
+            out.append("\\")
+            i += 1
+            continue
+        j = i + 1
+        while j < n and j - i - 1 < 6 and value[j] in _HEX_DIGITS:
+            j += 1
+        if j == i + 1:
+            out.append(value[j])
+            i = j + 1
+            continue
+        code = int(value[i + 1:j], 16)
+        out.append("�" if code == 0 or code > 0x10FFFF or 0xD800 <= code <= 0xDFFF else chr(code))
+        if value[j:j + 2] == "\r\n":
+            j += 2
+        elif value[j:j + 1] in (" ", "\t", "\n", "\r", "\f"):
+            j += 1
+        i = j
+    return "".join(out)
+
+
+def style_hides(style: str) -> bool:
+    """True when an inline style (character references already decoded) hides its element
+    (§4.3.3): comments removed, split on ``;`` and at the first ``:``, CSS escapes decoded,
+    name and value trimmed of ASCII whitespace, a trailing ``!important`` (optional ASCII
+    whitespace after ``!``) removed and the value trimmed again, compared ASCII
+    case-insensitively. ``font-size:0`` and ``opacity:0`` hide too (a SHOULD)."""
     for declaration in _strip_css_comments(style).split(";"):
         name, colon, value = declaration.partition(":")
         if not colon:
             continue
-        name = name.strip(_ASCII_WS).translate(_ASCII_LOWER)
-        value = value.strip(_ASCII_WS).translate(_ASCII_LOWER)
-        value = _IMPORTANT.sub("", value).strip(_ASCII_WS)
-        if name == "display" and value == "none":
-            return True
-        if name == "visibility" and value == "hidden":
+        name = _css_unescape(name).strip(_ASCII_WS).translate(_ASCII_LOWER)
+        value = _css_unescape(value).strip(_ASCII_WS)
+        value = _IMPORTANT.sub("", value).strip(_ASCII_WS).translate(_ASCII_LOWER)
+        if (name, value) in HIDING_DECLARATIONS:
             return True
         if name == "font-size" and _ZERO.fullmatch(value):
             return True
@@ -80,29 +128,870 @@ def _hides(style: str) -> bool:
     return False
 
 
-def _is_hidden(attrs: List[Tuple[str, Optional[str]]]) -> bool:
-    for name, value in attrs:
-        if name == "hidden":
-            return True
-        if name == "style" and value and _hides(value):
-            return True
-    return False
+# --- tokenizer pieces ------------------------------------------------------------------
+
+VOID_ELEMENTS = {"area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img",
+                 "input", "keygen", "link", "meta", "param", "source", "track", "wbr"}
+RAWTEXT_ELEMENTS = {"style", "xmp", "iframe", "noembed", "noframes"}  # no references decoded
+RCDATA_ELEMENTS = {"textarea", "title"}  # references decoded
+HTML_WS = "\t\n\f "
+_TAG_NAME_END = HTML_WS + "/>"
+_WS_OR_SLASH = HTML_WS + "/"
+_ATTR_NAME_END = HTML_WS + "/>="
+_UNQUOTED_END = HTML_WS + ">"
+_END_TAG_FOLLOWERS = tuple(_TAG_NAME_END)
+ALPHA = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+ALNUM = ALPHA | set("0123456789")
+_DIGITS = set("0123456789")
+
+# The WHATWG named character reference table, legacy names without ";" included.
+NAMED_REFERENCES = html.entities.html5
+LONGEST_NAME = max(len(name) for name in NAMED_REFERENCES)
 
 
-class _Renderer(HTMLParser):
+def _numeric_reference(code: int) -> str:
+    """WHATWG numeric character reference end state."""
+    if code == 0 or code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+        return "�"
+    if 0x80 <= code <= 0x9F:
+        try:
+            return bytes([code]).decode("cp1252")
+        except UnicodeDecodeError:
+            return chr(code)
+    return chr(code)
+
+
+def decode_references(text: str, in_attribute: bool) -> str:
+    """Decode character references as the WHATWG tokenizer does. Numeric references need no
+    ``;``. A named reference is the longest name in the table; in an attribute value, a name
+    without ``;`` followed by ``=`` or an ASCII alphanumeric is left as written."""
+    if "&" not in text:
+        return text
+    out: List[str] = []
+    i, n = 0, len(text)
+    while True:
+        amp = text.find("&", i)
+        if amp < 0:
+            out.append(text[i:])
+            return "".join(out)
+        out.append(text[i:amp])
+        i = amp + 1
+        if text[i:i + 1] == "#":
+            j = i + 1
+            hexadecimal = text[j:j + 1] in ("x", "X")
+            j += hexadecimal
+            digits = _HEX_DIGITS if hexadecimal else _DIGITS
+            k = j
+            while k < n and text[k] in digits:
+                k += 1
+            if k == j:
+                out.append("&")
+                continue
+            # Past seven significant digits the value is above U+10FFFF however long it runs.
+            significant = text[j:k].lstrip("0")
+            code = 0x110000 if len(significant) > 7 else int(significant or "0", 16 if hexadecimal else 10)
+            if text[k:k + 1] == ";":
+                k += 1
+            out.append(_numeric_reference(code))
+            i = k
+            continue
+        k = i
+        while k < n and k - i < LONGEST_NAME and text[k] in ALNUM:
+            k += 1
+        if text[k:k + 1] == ";":
+            k += 1
+        name = next((text[i:end] for end in range(k, i, -1) if text[i:end] in NAMED_REFERENCES), None)
+        if name is None:
+            out.append("&")
+            continue
+        after = text[i + len(name):i + len(name) + 1]
+        if in_attribute and not name.endswith(";") and (after == "=" or (after and after in ALNUM)):
+            out.append("&")
+            continue
+        out.append(NAMED_REFERENCES[name])
+        i += len(name)
+
+
+def _read_tag(s: str, i: int):
+    """Read the tag at ``s[i]`` (``<`` then a letter, or ``</`` then a letter). Returns
+    ``(end, name, attributes, self-closing)``, or ``None`` when the input ends inside the tag
+    (the tag is dropped). Names are ASCII-lowercased; the first of two attributes with one name
+    wins."""
+    n = len(s)
+    j = i + (2 if s[i + 1] == "/" else 1)
+    k = j
+    while k < n and s[k] not in _TAG_NAME_END:
+        k += 1
+    if k >= n:
+        return None
+    name = s[j:k].translate(_ASCII_LOWER)
+    attrs: Dict[str, str] = {}
+    self_closing = False
+    while True:
+        while k < n and s[k] in _WS_OR_SLASH:
+            if s[k] == "/" and s[k + 1:k + 2] == ">":
+                self_closing = True
+            k += 1
+        if k >= n:
+            return None
+        if s[k] == ">":
+            return k + 1, name, attrs, self_closing
+        start = k
+        k += 1  # an attribute name may start with "="
+        while k < n and s[k] not in _ATTR_NAME_END:
+            k += 1
+        attr = s[start:k].translate(_ASCII_LOWER)
+        while k < n and s[k] in HTML_WS:
+            k += 1
+        value = ""
+        if k < n and s[k] == "=":
+            k += 1
+            while k < n and s[k] in HTML_WS:
+                k += 1
+            if k >= n:
+                return None
+            if s[k] in "\"'":
+                close = s.find(s[k], k + 1)
+                if close < 0:
+                    return None
+                value, k = s[k + 1:close], close + 1
+            elif s[k] != ">":
+                start = k
+                while k < n and s[k] not in _UNQUOTED_END:
+                    k += 1
+                value = s[start:k]
+            value = decode_references(value, True)
+        if attr not in attrs:
+            attrs[attr] = value
+        if k >= n:
+            return None
+
+
+def _end_tag_at(s: str, i: int, name: str) -> bool:
+    """True when ``s[i:]`` is ``</`` + name (ASCII case-insensitive) then whitespace, / or >."""
+    return (s.startswith("</", i) and s[i + 2:i + 2 + len(name)].translate(_ASCII_LOWER) == name
+            and s[i + 2 + len(name):i + 3 + len(name)] in _END_TAG_FOLLOWERS)
+
+
+def _raw_text_end(s: str, i: int, name: str) -> int:
+    """Where the content of a raw-text or RCDATA element starting at ``s[i]`` ends."""
+    while True:
+        k = s.find("</", i)
+        if k < 0:
+            return len(s)
+        if _end_tag_at(s, k, name):
+            return k
+        i = k + 2
+
+
+def _script_end(s: str, i: int) -> int:
+    """Where script data starting at ``s[i]`` ends: the WHATWG script data states, including
+    the ``<!--`` escape and the ``<script>`` double escape."""
+    state, dashes, n = "data", 0, len(s)
+    while i < n:
+        if state == "data":
+            k = s.find("<", i)
+            if k < 0:
+                return n
+            i = k
+            if _end_tag_at(s, i, "script"):
+                return i
+            if s.startswith("<!--", i):
+                state, dashes, i = "escaped", 2, i + 4
+                continue
+            i += 1
+            continue
+        ch = s[i]
+        if ch == "-":
+            dashes += 1
+            i += 1
+            continue
+        if ch == ">" and dashes >= 2:
+            state = "data"
+        elif ch == "<":
+            if state == "escaped" and _end_tag_at(s, i, "script"):
+                return i
+            opener = "<" if state == "escaped" else "</"
+            if s.startswith(opener, i):
+                j = i + len(opener)
+                k = j
+                while k < n and k - j < 7 and s[k] in ALPHA:
+                    k += 1
+                if k < n and k > j and s[j:k].translate(_ASCII_LOWER) == "script" and s[k] in _TAG_NAME_END:
+                    state = "double" if state == "escaped" else "escaped"
+                    dashes, i = 0, k
+                    continue
+        dashes = 0
+        i += 1
+    return n
+
+
+def _comment_end(s: str, i: int) -> int:
+    """Where the comment that starts ``<!--`` at ``s[i]`` ends: after the first ``-->`` or
+    ``--!>``, or at the end of the input. One forward scan, so many comments stay linear."""
+    j = s.find("--", i + 4)
+    while j >= 0:
+        if s.startswith("-->", j):
+            return j + 3
+        if s.startswith("--!>", j):
+            return j + 4
+        j = s.find("--", j + 1)
+    return len(s)
+
+
+# --- tree construction -------------------------------------------------------------------
+
+HEAD_ELEMENTS = {"base", "basefont", "bgsound", "link", "meta", "title", "noframes", "style",
+                 "script", "template"}
+SPECIAL = {
+    "address", "applet", "area", "article", "aside", "base", "basefont", "bgsound", "blockquote",
+    "body", "br", "button", "caption", "center", "col", "colgroup", "dd", "details", "dir", "div",
+    "dl", "dt", "embed", "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset",
+    "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hgroup", "hr", "html", "iframe", "img",
+    "input", "keygen", "li", "link", "listing", "main", "marquee", "menu", "meta", "nav", "noembed",
+    "noframes", "noscript", "object", "ol", "p", "param", "plaintext", "pre", "script", "search",
+    "section", "select", "source", "style", "summary", "table", "tbody", "td", "template",
+    "textarea", "tfoot", "th", "thead", "title", "tr", "track", "ul", "wbr", "xmp",
+}
+SCOPE = {"applet", "caption", "html", "table", "td", "th", "marquee", "object", "template"}
+BUTTON_SCOPE = SCOPE | {"button"}
+LIST_ITEM_SCOPE = SCOPE | {"ol", "ul"}
+TABLE_SCOPE = {"html", "table", "template"}
+HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+CLOSES_P = {"address", "article", "aside", "blockquote", "center", "details", "dialog", "dir",
+            "div", "dl", "fieldset", "figcaption", "figure", "footer", "header", "hgroup", "main",
+            "menu", "nav", "ol", "p", "search", "section", "summary", "ul", "pre", "listing", "form",
+            "plaintext", "hr", "xmp", "li", "dd", "dt"} | HEADINGS
+BLOCK_END_TAGS = {"address", "article", "aside", "blockquote", "button", "center", "details",
+                  "dialog", "dir", "div", "dl", "fieldset", "figcaption", "figure", "footer",
+                  "header", "hgroup", "listing", "main", "menu", "nav", "ol", "pre", "search",
+                  "section", "summary", "ul", "form", "applet", "marquee", "object", "dd", "dt"}
+FORMATTING = {"a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong",
+              "tt", "u"}
+# Start tags that do not reconstruct the active formatting elements first.
+NO_RECONSTRUCT = (CLOSES_P - {"xmp"}) | HEAD_ELEMENTS | {
+    "html", "body", "head", "frameset", "frame", "table", "caption", "col", "colgroup", "tbody",
+    "td", "tfoot", "th", "thead", "tr", "iframe", "noembed", "textarea", "param", "source",
+    "track", "rb", "rp", "rt", "rtc", "hr"}
+# Elements that add a marker to the list of active formatting elements.
+MARKER_ELEMENTS = {"td", "th", "caption", "applet", "marquee", "object", "template"}
+TABLE_CONTEXT = {"table", "tbody", "thead", "tfoot", "tr"}
+# The nearest of these or of TABLE_CONTEXT on the stack decides "in table" mode.
+TABLE_MODE_END = {"td", "th", "caption", "template", "body", "html"}
+TABLE_SECTIONS = {"tbody", "thead", "tfoot"}
+TABLE_CHILDREN = {"caption", "colgroup", "col", "tbody", "thead", "tfoot", "tr", "td", "th"}
+# Start tags that "in table" keeps in the table instead of foster parenting them.
+TABLE_KEEPS = TABLE_CHILDREN | {"table", "style", "script", "template", "input", "form"}
+
+
+class _Limit(Exception):
+    """More than MAX_OPEN_ELEMENTS elements would be open."""
+
+
+class Node:
+    __slots__ = ("tag", "attrs", "parent", "children", "index")
+
+    def __init__(self, tag: str, attrs: Dict[str, str], parent: Optional["Node"],
+                 before: Optional["Node"] = None) -> None:
+        self.tag, self.attrs, self.parent = tag, attrs, None
+        self.children: List[object] = []  # Node and Text, in tree order
+        self.index = -1  # position on the stack of open elements, -1 when not open
+        if parent is not None:
+            self.move_to(parent, before)
+
+    def move_to(self, parent: "Node", before: Optional["Node"] = None) -> None:
+        """Append to parent, or insert before the child ``before``."""
+        if self.parent is not None:
+            _detach(self.parent, self)
+        self.parent = parent
+        _add_child(parent, self, before)
+
+
+class Text:
+    __slots__ = ("parent", "data")
+
+    def __init__(self, parent: Node, data: str) -> None:
+        self.parent, self.data = parent, data
+
+
+def _position(children: List[object], child: object) -> int:
+    # Searched from the end: children are added at or next to the end (a fostered child goes
+    # just before the open table, its parent's last child), so this stays constant time.
+    for index in range(len(children) - 1, -1, -1):
+        if children[index] is child:
+            return index
+    raise ValueError("not a child")
+
+
+def _detach(parent: Node, child: object) -> None:
+    del parent.children[_position(parent.children, child)]
+
+
+def _add_child(parent: Node, child: object, before: Optional[Node] = None) -> None:
+    if before is None:
+        parent.children.append(child)
+    else:
+        parent.children.insert(_position(parent.children, before), child)
+
+
+class TreeBuilder:
+    """The stack of open elements and where each piece of text is inserted.
+
+    Each open element knows its stack position, and ``positions`` holds, per tag, the
+    positions of the open elements with that tag, so "is X in scope" compares the topmost
+    position of X with the topmost position of a boundary tag instead of walking the stack.
+    """
+
     def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.stack: List[Tuple[str, bool, bool]] = []  # (tag, hides content, rendered)
-        self.open: Dict[str, int] = {}  # open elements by tag, so lookups stay constant time
-        self.hidden_depth = 0
-        self.hidden_text = False
+        self.root = Node("#document", {}, None)
+        self.html = Node("html", {}, self.root)
+        self.stack: List[Node] = []
+        self.positions: Dict[str, List[int]] = {}
+        self.special: List[int] = []  # positions of open SPECIAL elements
+        self._push(self.html)
+        self.head: Optional[Node] = None
+        self.body: Optional[Node] = None
+        self.form: Optional[Node] = None  # the form element pointer
+        self.formatting: List[object] = []  # active formatting elements: Node, or ("marker", Node)
+
+    # --- the stack, with positions kept current --------------------------------------
+    def _push(self, node: Node) -> None:
+        if len(self.stack) >= MAX_OPEN_ELEMENTS:
+            raise _Limit()
+        node.index = len(self.stack)
+        self.stack.append(node)
+        self.positions.setdefault(node.tag, []).append(node.index)
+        if node.tag in SPECIAL:
+            self.special.append(node.index)
+
+    def pop(self) -> Node:
+        node = self.stack.pop()
+        self.positions[node.tag].pop()
+        if node.tag in SPECIAL:
+            self.special.pop()
+        node.index = -1
+        return node
+
+    def _reindex(self) -> None:
+        """After an insertion or removal in the middle of the stack (the adoption agency
+        algorithm, </form> and a nested <a>), every position is recomputed."""
+        self.positions = {}
+        self.special = []
+        for index, node in enumerate(self.stack):
+            node.index = index
+            self.positions.setdefault(node.tag, []).append(index)
+            if node.tag in SPECIAL:
+                self.special.append(index)
+
+    def _remove(self, node: Node) -> None:
+        del self.stack[node.index]
+        node.index = -1
+        self._reindex()
+
+    def current(self) -> Node:
+        return self.stack[-1]
+
+    def last(self, tags) -> int:
+        """Stack position of the topmost open element whose tag is in ``tags``, or -1."""
+        best = -1
+        for tag in tags:
+            found = self.positions.get(tag)
+            if found and found[-1] > best:
+                best = found[-1]
+        return best
+
+    def is_open(self, tag: str) -> bool:
+        return bool(self.positions.get(tag))
+
+    def in_scope(self, tags, boundary) -> bool:
+        target = self.last(tags)
+        return target >= 0 and target >= self.last(boundary)
+
+    def in_scope_node(self, node: Node, boundary) -> bool:
+        return node.index >= 0 and node.index >= self.last(boundary)
+
+    def in_table_mode(self) -> bool:
+        """The insertion mode is "in table" (or in a table body or row): the nearest open
+        table-related element is a table, a table section or a row."""
+        context = self.last(TABLE_CONTEXT)
+        return context >= 0 and context > self.last(TABLE_MODE_END)
+
+    def pop_until(self, tags, clear: bool = False) -> None:
+        """Pop until an element in tags has been popped. With clear, each cell or caption popped
+        clears the active formatting elements up to the last marker."""
+        while len(self.stack) > 1:
+            node = self.pop()
+            if clear and node.tag in ("td", "th", "caption"):
+                self.clear_to_marker()
+            if node.tag in tags:
+                return
+
+    def pop_to(self, tags, clear: bool = False) -> None:
+        """Pop until the current node is one of tags."""
+        while len(self.stack) > 1 and self.current().tag not in tags:
+            node = self.pop()
+            if clear and node.tag in ("td", "th", "caption"):
+                self.clear_to_marker()
+
+    # --- active formatting elements -------------------------------------------------------
+    def clear_to_marker(self) -> None:
+        while self.formatting:
+            if isinstance(self.formatting.pop(), tuple):
+                return
+
+    def after_last_marker(self) -> list:
+        entries = self.formatting
+        for index in range(len(entries) - 1, -1, -1):
+            if isinstance(entries[index], tuple):
+                return entries[index + 1:]
+        return entries
+
+    def push_formatting(self, node: Node) -> None:
+        """Push onto the list, keeping at most three equal entries after the last marker."""
+        same = [entry for entry in self.after_last_marker()
+                if entry.tag == node.tag and entry.attrs == node.attrs]
+        if len(same) >= 3:
+            self.formatting.remove(same[0])
+        self.formatting.append(node)
+
+    def reconstruct(self) -> None:
+        """Reopen, with the same attributes, each formatting element after the last marker
+        that is no longer open."""
+        entries = self.formatting
+        if not entries or isinstance(entries[-1], tuple) or entries[-1].index >= 0:
+            return
+        index = len(entries) - 1
+        while index > 0 and not isinstance(entries[index - 1], tuple) and entries[index - 1].index < 0:
+            index -= 1
+        foster = self.current().tag in TABLE_CONTEXT and self.in_table_mode()
+        for position in range(index, len(entries)):
+            old = entries[position]
+            clone = self.insert(old.tag, dict(old.attrs), True, foster)
+            foster = False
+            entries[position] = clone
+
+    def adoption_agency(self, tag: str) -> bool:
+        """The WHATWG adoption agency algorithm. False means: act as for any other end tag."""
+        current = self.current()
+        if current.tag == tag and current not in self.formatting:
+            self.pop()
+            return True
+        for _ in range(8):
+            element = next((entry for entry in reversed(self.after_last_marker()) if entry.tag == tag), None)
+            if element is None:
+                return False
+            if element.index < 0:
+                self.formatting.remove(element)
+                return True
+            if not self.in_scope_node(element, SCOPE):
+                return True
+            position = element.index
+            furthest = next((node for node in self.stack[position + 1:] if node.tag in SPECIAL), None)
+            if furthest is None:
+                while len(self.stack) > position:
+                    self.pop()
+                self.formatting.remove(element)
+                return True
+            common = self.stack[position - 1]
+            bookmark = self.formatting.index(element)
+            node = last = furthest
+            node_index = furthest.index
+            inner = 0
+            # Raw edits of the stack list below; positions are recomputed after them.
+            while True:
+                inner += 1
+                node_index -= 1
+                node = self.stack[node_index]
+                if node is element:
+                    break
+                if inner > 3 and node in self.formatting:
+                    if self.formatting.index(node) < bookmark:
+                        bookmark -= 1
+                    self.formatting.remove(node)
+                if node not in self.formatting:
+                    del self.stack[node_index]
+                    node.index = -1
+                    continue
+                clone = Node(node.tag, dict(node.attrs), None)
+                self.formatting[self.formatting.index(node)] = clone
+                self.stack[node_index] = clone
+                node.index = -1
+                node = clone
+                if last is furthest:
+                    bookmark = self.formatting.index(clone) + 1
+                last.move_to(node)
+                last = node
+            self._reindex()
+            if common.tag in TABLE_CONTEXT:
+                last.move_to(*self.foster_place())
+            else:
+                last.move_to(common)
+            clone = Node(element.tag, dict(element.attrs), None)
+            for child in furthest.children:
+                child.parent = clone
+            clone.children, furthest.children = furthest.children, []
+            clone.move_to(furthest)
+            if self.formatting.index(element) < bookmark:
+                bookmark -= 1
+            self.formatting.remove(element)
+            self.formatting.insert(bookmark, clone)
+            del self.stack[element.index]
+            element.index = -1
+            self.stack.insert(self.stack.index(furthest) + 1, clone)
+            self._reindex()
+        return True
+
+    def any_other_end(self, tag: str) -> None:
+        """Pop to the topmost open element with this tag, unless a special element is above it."""
+        found = self.positions.get(tag)
+        if not found:
+            return
+        target = found[-1]
+        if self.special and self.special[-1] > target:
+            return
+        while len(self.stack) > target:
+            self.pop()
+
+    def foster_place(self) -> Tuple[Node, Optional[Node]]:
+        """(parent, child to insert before): immediately before the last open table."""
+        found = self.positions.get("table")
+        if found:
+            table = self.stack[found[-1]]
+            return table.parent, table
+        return self.current(), None
+
+    def head_noscript(self) -> bool:
+        """A noscript element open in the head (scripting is disabled)."""
+        return self.body is None and self.current().tag == "noscript"
+
+    def start_body(self) -> None:
+        if self.body is None:
+            if self.head is not None and self.head.index >= 0:
+                self.pop_until({"head"})
+            if len(self.stack) >= MAX_OPEN_ELEMENTS:
+                raise _Limit()
+            self.body = Node("body", {}, self.html)
+            self._push(self.body)
+
+    def insert(self, tag: str, attrs: Dict[str, str], push: bool, foster: bool = False) -> Node:
+        if push and len(self.stack) >= MAX_OPEN_ELEMENTS:
+            raise _Limit()
+        parent, before = self.foster_place() if foster else (self.current(), None)
+        node = Node(tag, attrs, parent, before)
+        if push:
+            self._push(node)
+        return node
+
+    def text(self, data: str, node: Optional[Node] = None) -> None:
+        if not data:
+            return
+        before = None
+        if node is None:
+            whitespace = data.strip(HTML_WS) == ""
+            if self.head_noscript() or (self.current().tag == "colgroup" and self.in_table_mode()):
+                if whitespace and self.body is None:
+                    return
+                if not whitespace:
+                    self.pop()
+            if self.body is None and self.current().tag in ("html", "head"):
+                if whitespace:
+                    return
+                self.start_body()
+            node = self.current()
+            if node.tag in TABLE_CONTEXT and self.in_table_mode():
+                if not whitespace:
+                    self.reconstruct()
+                    node = self.current()
+                    if node.tag in TABLE_CONTEXT:
+                        node, before = self.foster_place()
+            elif node.tag not in ("html", "head", "colgroup"):
+                self.reconstruct()
+                node = self.current()
+        _add_child(node, Text(node, data), before)
+
+    def start(self, tag: str, attrs: Dict[str, str], self_closing: bool) -> Optional[Node]:
+        """Process a start tag. Returns the element whose content follows (for raw text), or
+        None when the tag was ignored or is void."""
+        if tag == "image":
+            tag = "img"
+        if tag == "html" or (tag == "body" and self.body is not None):
+            self.merge_attributes(tag, attrs)
+            return None
+        if tag == "body":
+            self.start_body()
+            self.body.attrs.update(attrs)
+            return None
+        if self.current().tag == "colgroup" and self.in_table_mode() and tag not in ("col", "template", "html"):
+            self.pop()  # anything else closes the column group
+        if self.head_noscript():
+            if tag in ("head", "noscript"):
+                return None
+            self.pop()  # any other start tag closes it
+        if tag == "head":
+            if self.head is None and self.body is None:
+                self.head = self.insert("head", attrs, True)
+            return None
+        if self.body is None and self.current().tag in ("html", "head"):
+            if tag in HEAD_ELEMENTS or tag == "noscript":
+                # Before the body these go into the head, implied when there was no <head>.
+                if self.head is None:
+                    self.head = Node("head", {}, self.html)
+                if tag not in VOID_ELEMENTS and len(self.stack) >= MAX_OPEN_ELEMENTS:
+                    raise _Limit()
+                node = Node(tag, attrs, self.head)
+                if tag in VOID_ELEMENTS:
+                    return None
+                self._push(node)
+                return node
+            self.start_body()
+        foreign = self.is_open("svg") or self.is_open("math")
+        if tag in TABLE_CHILDREN:
+            if not self.in_scope({"table"}, TABLE_SCOPE):
+                return None
+            # Implied parents: a cell needs a row, a row needs a table section, a column needs
+            # a column group.
+            if tag in ("td", "th"):
+                self.pop_to({"tr", "table", "template", "html"} | TABLE_SECTIONS, clear=True)
+            elif tag == "tr":
+                self.pop_to({"table", "template", "html"} | TABLE_SECTIONS, clear=True)
+            elif tag == "col":
+                self.pop_to({"table", "template", "html", "colgroup"}, clear=True)
+            else:
+                self.pop_to({"table", "template", "html"}, clear=True)
+            if self.current().tag == "table" and tag in ("td", "th", "tr"):
+                self.insert("tbody", {}, True)
+            if self.current().tag in TABLE_SECTIONS and tag in ("td", "th"):
+                self.insert("tr", {}, True)
+            if self.current().tag == "table" and tag == "col":
+                self.insert("colgroup", {}, True)
+            node = self.insert(tag, attrs, tag != "col")
+            if tag in MARKER_ELEMENTS:
+                self.formatting.append(("marker", node))
+            return node
+        table_mode = self.in_table_mode()
+        if tag == "table" and table_mode:
+            self.pop_until({"table"})
+            table_mode = self.in_table_mode()
+        if tag == "form":
+            templated = self.is_open("template")
+            if self.form is not None and not templated:
+                return None
+            if table_mode:
+                if templated:
+                    return None
+                self.form = self.insert(tag, attrs, False)
+                return None
+        if tag in CLOSES_P and self.in_scope({"p"}, BUTTON_SCOPE):
+            self.pop_until({"p"})
+        if tag in HEADINGS and self.current().tag in HEADINGS:
+            self.pop()
+        if tag in ("li", "dd", "dt"):
+            siblings = {"li"} if tag == "li" else {"dd", "dt"}
+            for node in reversed(self.stack):
+                if node.tag in siblings:
+                    self.pop_until({node.tag})
+                    break
+                if node.tag in SPECIAL and node.tag not in ("address", "div", "p"):
+                    break
+        if tag == "button" and self.in_scope({"button"}, SCOPE):
+            self.pop_until({"button"})
+        if tag in ("option", "optgroup") and self.current().tag == "option":
+            self.pop()
+        if tag in ("rp", "rt", "rb", "rtc") and self.in_scope({"ruby"}, SCOPE):
+            while self.current().tag in ("rb", "rp", "rt") or (tag in ("rb", "rtc") and self.current().tag == "rtc"):
+                self.pop()
+        if tag == "a":
+            earlier = next((entry for entry in reversed(self.after_last_marker()) if entry.tag == "a"), None)
+            if earlier is not None:
+                self.adoption_agency("a")
+                if earlier in self.formatting:
+                    self.formatting.remove(earlier)
+                if earlier.index >= 0:
+                    self._remove(earlier)
+        if tag not in NO_RECONSTRUCT:
+            self.reconstruct()
+        if tag == "nobr" and self.in_scope({"nobr"}, SCOPE):
+            self.adoption_agency("nobr")
+            self.reconstruct()
+        foster = self.current().tag in TABLE_CONTEXT and table_mode and tag not in TABLE_KEEPS
+        void = tag in VOID_ELEMENTS or (self_closing and (foreign or tag in ("svg", "math")))
+        node = self.insert(tag, attrs, not void, foster)
+        if tag in FORMATTING:
+            self.push_formatting(node)
+        if tag in MARKER_ELEMENTS:
+            self.formatting.append(("marker", node))
+        if tag == "form" and not self.is_open("template"):
+            self.form = node
+        return None if void else node
+
+    def merge_attributes(self, tag: str, attrs: Dict[str, str]) -> None:
+        """A later <html> or <body> start tag adds the attributes the element lacks."""
+        target = self.html if tag == "html" or self.body is None else self.body
+        for key, value in attrs.items():
+            target.attrs.setdefault(key, value)
+
+    def end(self, tag: str) -> None:
+        if tag == "template":
+            if self.is_open("template"):
+                self.pop_until({"template"})
+                self.clear_to_marker()
+            return
+        if self.head_noscript():
+            if tag in ("noscript", "br"):
+                self.pop()
+            if tag != "br":
+                return
+        if self.body is None:
+            if tag == "head" and self.head is not None and self.head.index >= 0:
+                self.pop_until({"head"})
+            elif tag in ("body", "html", "br"):
+                self.start_body()
+            return
+        if tag in ("body", "html", "br"):
+            return  # </body> and </html> close no element
+        if tag in FORMATTING:
+            if not self.adoption_agency(tag):
+                self.any_other_end(tag)
+            return
+        if tag == "form" and not self.is_open("template"):
+            # The form element is removed from the stack; elements opened inside it stay open.
+            node, self.form = self.form, None
+            if node is not None and node.index >= 0 and self.in_scope({"form"}, SCOPE):
+                self._remove(node)
+            return
+        if tag == "p":
+            if self.in_scope({"p"}, BUTTON_SCOPE):
+                self.pop_until({"p"})
+        elif tag == "li":
+            if self.in_scope({"li"}, LIST_ITEM_SCOPE):
+                self.pop_until({"li"})
+        elif tag in HEADINGS:
+            if self.in_scope(HEADINGS, SCOPE):
+                self.pop_until(HEADINGS)
+        elif tag in BLOCK_END_TAGS:
+            if self.in_scope({tag}, SCOPE):
+                self.pop_until({tag})
+                if tag in MARKER_ELEMENTS:
+                    self.clear_to_marker()
+        elif tag in TABLE_CHILDREN or tag == "table":
+            if self.in_scope({tag}, TABLE_SCOPE):
+                self.pop_until({tag}, clear=True)
+        else:
+            self.any_other_end(tag)
+
+
+def parse_html(markup: str) -> Tuple[TreeBuilder, bool]:
+    """The document tree of ``markup``, and whether the open-element limit cut it short."""
+    s = markup.replace("\r\n", "\n").replace("\r", "\n")
+    tree = TreeBuilder()
+    state = {"truncated": False}
+    i, n = 0, len(s)
+
+    def text(data: str, node: Optional[Node] = None) -> None:
+        if state["truncated"]:
+            return
+        try:
+            tree.text(data, node)
+        except _Limit:
+            state["truncated"] = True
+
+    while i < n:
+        lt = s.find("<", i)
+        if lt < 0:
+            text(decode_references(s[i:], False))
+            break
+        if lt > i:
+            text(decode_references(s[i:lt], False))
+        i = lt
+        nxt = s[i + 1:i + 2]
+        after = s[i + 2:i + 3]
+        if s.startswith("<!--", i):
+            if s.startswith("<!-->", i):
+                i += 5
+            elif s.startswith("<!--->", i):
+                i += 6
+            else:
+                i = _comment_end(s, i)
+        elif nxt in ("!", "?") or (nxt == "/" and after not in ALPHA and after not in ("", ">")):
+            close = s.find(">", i + 2)  # a bogus comment
+            i = n if close < 0 else close + 1
+        elif nxt == "/" and after == ">":
+            i += 3
+        elif nxt == "/" and after == "":
+            text("</")
+            i = n
+        elif nxt in ALPHA or (nxt == "/" and after in ALPHA):
+            tag = _read_tag(s, i)
+            if tag is None:
+                break
+            i, name, attrs, self_closing = tag
+            node = None
+            if state["truncated"]:
+                # Past the limit nothing more is rendered, but <html> and <body> attributes
+                # still apply to the whole document, and raw text still hides its markup.
+                if nxt == "/":
+                    continue
+                if name in ("html", "body"):
+                    tree.merge_attributes(name, attrs)
+                if not (name in RAWTEXT_ELEMENTS or name in RCDATA_ELEMENTS or name in ("script", "plaintext")):
+                    continue
+            else:
+                try:
+                    if nxt == "/":
+                        tree.end(name)
+                        continue
+                    node = tree.start(name, attrs, self_closing)
+                except _Limit:
+                    state["truncated"] = True
+                    continue
+                if node is None:
+                    continue
+            if name == "plaintext":
+                text(s[i:], node)
+                break
+            if name in RAWTEXT_ELEMENTS or name in RCDATA_ELEMENTS or name == "script":
+                stop = _script_end(s, i) if name == "script" else _raw_text_end(s, i, name)
+                content = s[i:stop]
+                text(decode_references(content, False) if name in RCDATA_ELEMENTS else content, node)
+                end = _read_tag(s, stop) if stop < n else None
+                if end is None:
+                    break
+                i = end[0]
+                if node is not None and not state["truncated"] and tree.current() is node:
+                    tree.pop()
+        else:
+            text("<")
+            i += 1
+    return tree, state["truncated"]
+
+
+# --- rendering ---------------------------------------------------------------------------
+
+BLOCK = {"address", "article", "aside", "blockquote", "caption", "center", "dd", "details",
+         "dialog", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1",
+         "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre",
+         "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul"}
+PARAGRAPH = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol", "dl", "pre"}
+_SPACE = re.compile(r"[ \t\n\r\f\v]+")
+_LINK = re.compile(r"https?://", re.I)
+
+
+@dataclass
+class Rendering:
+    text: str
+    hidden: bool  # hidden content holding a non-White_Space character was left out
+    truncated: bool  # the open-element limit stopped the rendering
+    failed: bool = False  # an internal error: nothing was rendered
+
+
+class _Renderer:
+    def __init__(self) -> None:
         self.lines: List[str] = []
         self.current: List[str] = []
         self.depth = 0  # blockquote depth
         self.pre = 0
         self.anchors: List[Tuple[str, List[str]]] = []
 
-    # --- output -------------------------------------------------------------------
     def _line(self, parts: List[str]) -> str:
         joined = "".join(parts)
         return joined.rstrip() if self.pre else joined.strip()
@@ -110,12 +999,21 @@ class _Renderer(HTMLParser):
     def _prefix(self) -> str:
         return "> " * min(self.depth, MAX_QUOTE_DEPTH)
 
-    def _flush(self, blank_after: bool = False) -> None:
+    def flush(self, blank_after: bool = False) -> None:
         line = self._line(self.current)
         self.current = []
         if line:
             self.lines.append(self._prefix() + line)
         if blank_after and not self.depth and self.lines and self.lines[-1] != "":
+            self.lines.append("")
+
+    def _flush_br(self) -> None:
+        # A <br> ends the line even when it is empty, so consecutive breaks keep a blank line.
+        line = self._line(self.current[:-1])
+        self.current = []
+        if line:
+            self.lines.append(self._prefix() + line)
+        elif not self.depth:
             self.lines.append("")
 
     def _ends_with_space(self) -> bool:
@@ -129,128 +1027,44 @@ class _Renderer(HTMLParser):
             self.anchors[-1][1].append(text)
         self.current.append(text)
 
-    # --- tree ---------------------------------------------------------------------
-    def _close_to(self, index: int) -> None:
-        while len(self.stack) > index:
-            tag, hides, rendered = self.stack.pop()
-            self.open[tag] -= 1
-            if hides:
-                self.hidden_depth -= 1
-            if rendered:
-                self._end_effects(tag)
-
-    def _find(self, closes, bounds) -> int:
-        """Topmost open element in ``closes`` above any in ``bounds``, or -1."""
-        if not any(self.open.get(name) for name in closes):
-            return -1
-        for index in range(len(self.stack) - 1, -1, -1):
-            name = self.stack[index][0]
-            if name in closes:
-                return index
-            if name in bounds:
-                return -1
-        return -1
-
-    def _implicit_close(self, tag: str) -> None:
-        if self.open.get("head") and (tag == "body" or tag not in HEAD_CONTENT):
-            self._close_to(self._find({"head"}, set()))
-        if tag in IMPLICIT_CLOSE:
-            index = self._find(*IMPLICIT_CLOSE[tag])
-            if index >= 0:
-                self._close_to(index)
-                return
-        if tag in BLOCK:
-            index = self._find({"p"}, BLOCK)
-            if index >= 0:
-                self._close_to(index)
-
-    def _start_effects(self, tag: str, attrs) -> None:
+    def start(self, node: Node) -> None:
+        tag = node.tag
+        if tag == "br":
+            self.current.append("\n")
+            self._flush_br()
+            return
+        if tag == "hr":
+            self.flush(blank_after=True)
+            return
         if tag == "blockquote":
-            self._flush(blank_after=True)
+            self.flush(blank_after=True)
             self.depth += 1
         elif tag in BLOCK:
-            self._flush(blank_after=tag in PARAGRAPH)
+            self.flush(blank_after=tag in PARAGRAPH)
         if tag == "pre":
             self.pre += 1
         if tag == "a":
-            href = next((value for name, value in attrs if name == "href"), None) or ""
-            self.anchors.append((href.strip(), []))
+            self.anchors.append(((node.attrs.get("href") or "").strip(), []))
 
-    def _end_effects(self, tag: str) -> None:
+    def end(self, node: Node) -> None:
+        tag = node.tag
         if tag == "a" and self.anchors:
             href, parts = self.anchors.pop()
             visible = _SPACE.sub(" ", "".join(parts)).strip()
-            if (visible and re.match(r"https?://", href, re.I)
-                    and visible.rstrip("/") != href.rstrip("/") and not self.hidden_depth):
+            if visible and _LINK.match(href) and visible.rstrip("/") != href.rstrip("/"):
                 self._write(f" <{href}>")
         if tag == "blockquote":
-            self._flush()
+            self.flush()
             self.depth = max(0, self.depth - 1)
-            self._flush(blank_after=True)
+            self.flush(blank_after=True)
         elif tag in BLOCK:
-            self._flush(blank_after=tag in PARAGRAPH)
+            self.flush(blank_after=tag in PARAGRAPH)
         if tag == "pre" and self.pre:
             self.pre -= 1
 
-    # --- HTMLParser callbacks ------------------------------------------------------
-    def handle_starttag(self, tag, attrs):
-        tag = tag.lower()
-        self._implicit_close(tag)
-        hides = tag in SKIP or _is_hidden(attrs)
-        if tag in VOID:
-            if self.hidden_depth or hides:
-                return
-            if tag == "br":
-                self.current.append("\n")
-                self._flush_br()
-            elif tag == "hr":
-                self._flush(blank_after=True)
-            return
-        if hides:
-            self.hidden_depth += 1
-        rendered = not self.hidden_depth
-        self.stack.append((tag, hides, rendered))
-        self.open[tag] = self.open.get(tag, 0) + 1
-        if rendered:
-            self._start_effects(tag, attrs)
-
-    def _flush_br(self) -> None:
-        # A <br> ends the line even when it is empty, so consecutive breaks keep a blank line.
-        line = self._line(self.current[:-1])
-        self.current = []
-        if line:
-            self.lines.append(self._prefix() + line)
-        elif not self.depth:
-            self.lines.append("")
-
-    def handle_startendtag(self, tag, attrs):
-        tag = tag.lower()
-        self.handle_starttag(tag, attrs)
-        if tag in SKIP:
-            # HTML ignores the self-closing flag on these elements, as browsers do: content
-            # after <script/> is script until </script> (or the end) and is dropped (§4.3.3).
-            if tag in self.CDATA_CONTENT_ELEMENTS:
-                self.set_cdata_mode(tag)
-            elif tag in getattr(self, "RCDATA_CONTENT_ELEMENTS", ()):
-                self.set_cdata_mode(tag, escapable=True)
-        elif tag not in VOID and (tag in FOREIGN or any(self.open.get(name) for name in FOREIGN)):
-            # HTML ignores the self-closing flag on other elements: <p style="display:none"/>
-            # opens a hidden paragraph that holds what follows, as in a browser.
-            self.handle_endtag(tag)
-
-    def handle_endtag(self, tag):
-        tag = tag.lower()
-        if self.open.get(tag):
-            self._close_to(self._find({tag}, set()))
-
-    def handle_data(self, data):
-        if self.hidden_depth:
-            if data.strip() and not any(self.open.get(name) for name in SKIP):
-                self.hidden_text = True
-            return
+    def data(self, data: str) -> None:
         if self.pre:
-            pieces = data.replace("\r\n", "\n").split("\n")
-            for number, piece in enumerate(pieces):
+            for number, piece in enumerate(data.split("\n")):
                 if number:
                     self.current.append("\n")
                     self._flush_br()
@@ -261,11 +1075,60 @@ class _Renderer(HTMLParser):
             return
         self._write(text)
 
-    def finish(self) -> Tuple[str, bool]:
-        self.close()
-        self._close_to(0)
-        self._flush()
-        return _tidy(self.lines), self.hidden_text
+    def finish(self) -> str:
+        self.flush()
+        return _tidy(self.lines)
+
+
+def _hides(node: Node) -> bool:
+    """The element hides its content: the hidden attribute, a hiding inline style (the first
+    style attribute), content a browser never renders, or a dialog without open."""
+    attrs = node.attrs
+    if "hidden" in attrs or node.tag in UNRENDERED_CONTENT:
+        return True
+    if node.tag == "dialog" and "open" not in attrs:
+        return True
+    style = attrs.get("style")
+    return bool(style) and style_hides(style)
+
+
+def _render(root: Node) -> Tuple[str, bool]:
+    """Walk the tree in order, rendering visible text and noting hidden text. Iterative, so
+    tree depth never reaches the recursion limit."""
+    renderer = _Renderer()
+    hidden_found = False
+    # (item, excluded, hidden, entering); an element is pushed again with entering False so
+    # that its end effects run after its children.
+    pending: List[tuple] = [(root, False, False, True)]
+    while pending:
+        item, excluded, hidden, entering = pending.pop()
+        if isinstance(item, Text):
+            if excluded:
+                continue
+            if hidden:
+                hidden_found = hidden_found or bool(item.data.strip(_WHITE_SPACE))
+            else:
+                renderer.data(item.data)
+            continue
+        if not entering:
+            renderer.end(item)
+            continue
+        excluded = excluded or item.tag in EXCLUDED_ELEMENTS
+        hidden = hidden or _hides(item)
+        if not (excluded or hidden) and item.tag != "#document":
+            renderer.start(item)
+            if item.tag not in VOID_ELEMENTS:
+                pending.append((item, excluded, hidden, False))
+        children = item.children
+        summary = None
+        closed_details = item.tag == "details" and "open" not in item.attrs
+        if closed_details:
+            # A details without open shows only its first summary child.
+            summary = next((child for child in children
+                            if isinstance(child, Node) and child.tag == "summary"), None)
+        for child in reversed(children):
+            pending.append((child, excluded, hidden or (closed_details and child is not summary), True))
+    return renderer.finish(), hidden_found
 
 
 def _tidy(lines: List[str]) -> str:
@@ -280,17 +1143,19 @@ def _tidy(lines: List[str]) -> str:
     return "\n".join(out)
 
 
-def html_to_text(html: str) -> Tuple[str, bool]:
-    """Render HTML as text. Returns ``(text, hidden_content_found)``. Never raises."""
+def render_html(markup: str) -> Rendering:
+    """Render HTML as text (§4.3.3). Never raises. On an internal error nothing is rendered:
+    the result says so and counts as hidden content, so that no unchecked text, hidden text
+    included, reaches the object."""
     try:
-        renderer = _Renderer()
-        # <!--> and <!---> are empty comments, as browsers read them; older html.parser
-        # releases read on to the next "-->" and would hide the text in between.
-        renderer.feed(_ABRUPT_COMMENT.sub("<!---->", html))
-        return renderer.finish()
-    except Exception:  # noqa: BLE001 - a best-effort rendering beats none
-        # Each pattern consumes to the end when its close is missing, so every pass is linear.
-        stripped = re.sub(r"(?is)<(head|style|script|template|title)\b.*?(?:</\1\s*>|\Z)", " ", html)
-        stripped = re.sub(r"(?s)<!--.*?(?:-->|\Z)", " ", stripped)
-        stripped = re.sub(r"<[^>]*>?", " ", stripped)
-        return _tidy([_SPACE.sub(" ", line).strip() for line in stripped.split("\n")]), False
+        tree, truncated = parse_html(markup)
+        text, hidden = _render(tree.root)
+        return Rendering(text, hidden, truncated)
+    except Exception:  # noqa: BLE001 - never a best-effort strip that could show hidden text
+        return Rendering("", True, False, True)
+
+
+def html_to_text(markup: str) -> Tuple[str, bool]:
+    """Render HTML as text. Returns ``(text, hidden_content_found)``. Never raises."""
+    result = render_html(markup)
+    return result.text, result.hidden

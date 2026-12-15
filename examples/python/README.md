@@ -7,9 +7,16 @@ where this package disagrees with it, the specification is right. It is checked 
 
 It claims the **Core producer** and **Content producer** profiles (§10.1, §10.2), and its
 driver answers every op in [DRIVER.md](../../specs/conformance/DRIVER.md). It uses the
-Python standard library only (Python 3.11 or later), with the `email` package for MIME
-(its `compat32` parser, which does not re-parse a header on every access). It is not
-packaged for PyPI.
+Python standard library only, with the `email` package for MIME (its `compat32` parser,
+which does not re-parse a header on every access). It is tested on Python 3.11, 3.12 and
+3.13. It is not packaged for PyPI.
+
+HTML does not use `html.parser`, whose raw text and comment handling changed between those
+versions. `aecs/htmltext.py` builds the element tree itself with the subset of the WHATWG
+tree construction algorithm that decides which element holds each piece of text (the same
+subset as `specs/conformance/verify.py`), in time linear in the input. Charset labels are
+looked up in the WHATWG Encoding Standard's label table only, never through
+`codecs.lookup`.
 
 ## Use
 
@@ -117,6 +124,11 @@ choices, not requirements.
   follows until the paragraph ends. `<!-->` and `<!--->` are empty comments.
 - Blockquotes nested deeper than 32 levels get no further `> ` prefix, so the text stays
   proportional to the HTML.
+- HTML with more than 512 elements open at once is rendered up to that point, with
+  `body-truncated`; `html` and `body` attributes after it still apply. If rendering fails,
+  the text is empty and `hidden-content` is added, so nothing unchecked reaches `text`.
+- A `Content-Type` whose media type is not `type/subtype` adds `malformed-mime`; the part is
+  read as RFC 2045 says (`text/plain` when there is no slash).
 
 ## Licence
 

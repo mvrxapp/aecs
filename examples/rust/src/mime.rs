@@ -102,18 +102,12 @@ pub fn split_header_body(bytes: &[u8]) -> (&[u8], &[u8]) {
     (bytes, &[])
 }
 
-/// Decode header octets: UTF-8 when valid (RFC 6532), else windows-1252.
+/// Decode a header field value's octets as a text leaf with no charset (§4.2): after the
+/// byte order mark rule, UTF-8 when valid (RFC 6532), else windows-1252.
 fn header_text(bytes: &[u8], problems: &mut Problems) -> String {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_string(),
-        Err(_) => {
-            problems.charset_fallback = true;
-            encoding_rs::WINDOWS_1252
-                .decode_without_bom_handling(bytes)
-                .0
-                .into_owned()
-        }
-    }
+    let (text, fell_back) = decode_charset(bytes, None);
+    problems.charset_fallback |= fell_back;
+    text
 }
 
 /// A parsed header section.
@@ -128,8 +122,9 @@ pub struct HeaderSection {
 /// Parse a header section into fields, in order (§4.2). A line that starts with a space or
 /// tab continues the previous field; with no previous field it is read like any other
 /// line. A line with a colon is a field whose name is the text before the first colon,
-/// spaces and tabs trimmed. Any other line is skipped with `malformed-mime`. Reading stops at the header-size
-/// bound, and the section is then marked truncated.
+/// spaces and tabs trimmed. Any other line is skipped with `malformed-mime`. Every line,
+/// skipped ones included, counts toward the header-size bound; reading stops there, and
+/// the section is then marked truncated.
 pub fn parse_headers(section: &[u8], problems: &mut Problems) -> HeaderSection {
     let mut raw: Vec<(String, Vec<u8>)> = Vec::new();
     let mut octets = 0usize;
@@ -138,13 +133,13 @@ pub fn parse_headers(section: &[u8], problems: &mut Problems) -> HeaderSection {
         if line.is_empty() {
             continue;
         }
+        octets += line.len() + 1;
+        if octets > MAX_HEADER_BYTES {
+            truncated = true;
+            break;
+        }
         if matches!(line[0], b' ' | b'\t') {
             if let Some((_, value)) = raw.last_mut() {
-                octets += line.len() + 1;
-                if octets > MAX_HEADER_BYTES {
-                    truncated = true;
-                    break;
-                }
                 value.extend_from_slice(line);
                 continue;
             }
@@ -153,8 +148,7 @@ pub fn parse_headers(section: &[u8], problems: &mut Problems) -> HeaderSection {
             problems.malformed_mime = true;
             continue;
         };
-        octets += line.len() + 1;
-        if octets > MAX_HEADER_BYTES || raw.len() == MAX_HEADER_FIELDS {
+        if raw.len() == MAX_HEADER_FIELDS {
             truncated = true;
             break;
         }
@@ -195,17 +189,41 @@ pub fn first<'a>(headers: &'a [Header], name: &str) -> Option<&'a str> {
 // ---------------------------------------------------------------------------------------
 // Charsets and transfer encodings.
 
-/// Decode text octets per §4.3.2: the WHATWG label when known; with no label, or an
-/// unknown one, UTF-8 when valid and windows-1252 otherwise. The flag is true when a
-/// fallback or a replacement character was used.
+/// Resolve a charset label with the WHATWG label table (§4.3.2): trimmed of ASCII
+/// whitespace and ASCII-lowercased, then looked up there and nowhere else. `replacement`,
+/// `x-user-defined` and labels not in the table are unknown. Returns the encoding, or
+/// `None`, and whether a non-empty label was ignored.
+fn encoding_for_label(label: Option<&str>) -> (Option<&'static encoding_rs::Encoding>, bool) {
+    let label = label
+        .unwrap_or("")
+        .trim_matches(|c: char| matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' '));
+    if label.is_empty() {
+        return (None, false);
+    }
+    let encoding = encoding_rs::Encoding::for_label(label.as_bytes())
+        .filter(|e| *e != encoding_rs::REPLACEMENT && *e != encoding_rs::X_USER_DEFINED);
+    (encoding, encoding.is_none())
+}
+
+/// Decode text octets per §4.3.2 (WHATWG decode). A leading byte order mark selects
+/// UTF-8, UTF-16BE or UTF-16LE and is removed; otherwise a known label decodes with its
+/// encoding, and with no label, or an unknown one, the octets decode as UTF-8 when valid
+/// and as windows-1252 otherwise. The flag is true when a label was ignored, windows-1252
+/// was the fallback, or a replacement character was produced. Single-byte encodings
+/// follow the WHATWG indexes, so an octet 0x80 to 0x9F they leave undefined is that C1
+/// code point.
 pub fn decode_charset(bytes: &[u8], label: Option<&str>) -> (String, bool) {
-    let label = label.map(str::trim).filter(|l| !l.is_empty());
-    if let Some(encoding) = label.and_then(|l| encoding_rs::Encoding::for_label(l.as_bytes())) {
+    let (encoding, ignored) = encoding_for_label(label);
+    if let Some((bom_encoding, length)) = encoding_rs::Encoding::for_bom(bytes) {
+        let (text, had_errors) = bom_encoding.decode_without_bom_handling(&bytes[length..]);
+        return (text.into_owned(), ignored || had_errors);
+    }
+    if let Some(encoding) = encoding {
         let (text, had_errors) = encoding.decode_without_bom_handling(bytes);
-        return (text.into_owned(), had_errors);
+        return (text.into_owned(), ignored || had_errors);
     }
     match std::str::from_utf8(bytes) {
-        Ok(text) => (text.to_string(), label.is_some()),
+        Ok(text) => (text.to_string(), ignored),
         Err(_) => (
             encoding_rs::WINDOWS_1252
                 .decode_without_bom_handling(bytes)
@@ -877,12 +895,13 @@ fn build_from<'a>(
         .param("boundary")
         .map(str::to_string)
         .unwrap_or_default();
-    let parts = if boundary.is_empty() {
-        None
-    } else {
-        split_multipart(body, &boundary, problems)
-    };
-    let Some(parts) = parts else {
+    if boundary.is_empty() {
+        // §4.3.2: a multipart with no boundary, or an empty one, is malformed and is not
+        // descended into, so it is an attachment.
+        problems.malformed_mime = true;
+        return node;
+    }
+    let Some(parts) = split_multipart(body, &boundary, problems) else {
         // RFC 2045 §5.2: an unusable Content-Type is read as text/plain.
         problems.malformed_mime = true;
         node.content_type = Structured {
@@ -1122,6 +1141,7 @@ pub fn read_body(headers: Vec<Header>, body: &[u8], problems: &mut Problems) -> 
                 if *is_html {
                     let rendered = html_to_text(text);
                     problems.hidden_content |= rendered.hidden_content;
+                    problems.body_truncated |= rendered.truncated;
                     rendered.text
                 } else {
                     text.clone()
@@ -1377,6 +1397,16 @@ mod tests {
         assert!(parse_headers(folded.as_bytes(), &mut p).truncated);
         let fine = format!("Subject: {}\r\n", "x".repeat(MAX_HEADER_BYTES - 100));
         assert!(!parse_headers(fine.as_bytes(), &mut p).truncated);
+        // Skipped lines count toward the bound too (review round 3, non-blocking 14).
+        let junk = format!(
+            "Subject: a\r\n{}",
+            "no colon here\r\n".repeat(MAX_HEADER_BYTES / 10)
+        );
+        assert!(parse_headers(junk.as_bytes(), &mut p).truncated);
+        // A CR that ends the section belongs to the last line ending.
+        let mut p = Problems::default();
+        let section = parse_headers(b"Subject: a\r\nX: b\r", &mut p);
+        assert_eq!(section.headers[1].value, "b");
         // A part header over the bound drops fields: body-truncated, not a failure.
         let raw = format!(
             "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n{many}\r\nhi\r\n--b--\r\n"
@@ -1499,9 +1529,16 @@ mod tests {
 
     #[test]
     fn malformed_structures() {
-        let (b, p) = body(b"Content-Type: multipart/mixed\r\n\r\nno boundary");
-        assert_eq!(b.text.as_deref(), Some("no boundary"));
-        assert!(p.malformed_mime);
+        // §4.3.2: a multipart with no boundary, or an empty one, is an attachment.
+        for raw in [
+            &b"Content-Type: multipart/mixed\r\n\r\nno boundary"[..],
+            b"Content-Type: multipart/mixed; boundary=\"\"\r\n\r\n--\r\nx\r\n----",
+        ] {
+            let (b, p) = body(raw);
+            assert_eq!(b.text, None);
+            assert_eq!(b.attachments[0].content_type, "multipart/mixed");
+            assert!(p.malformed_mime);
+        }
         let (b, p) = body(b"Content-Type: multipart/mixed; boundary=z\r\n\r\n--z\r\n\r\nopen part");
         assert_eq!(b.text.as_deref(), Some("open part"));
         assert!(p.malformed_mime);
@@ -1525,6 +1562,113 @@ mod tests {
             ("caf\u{e9}".into(), false)
         );
         assert_eq!(decode_charset(b"x", Some("x-bogus")), ("x".into(), true));
+    }
+
+    /// §4.3.2: labels resolve through the WHATWG table only. `utf_7`, `unicode_escape`,
+    /// `replacement` and `x-user-defined` are unknown; labels are trimmed of ASCII
+    /// whitespace only and ASCII-lowercased (review round 3, blocking 4).
+    #[test]
+    fn charset_labels_follow_the_whatwg_table() {
+        let utf7 = b"+AEkAZwBuAG8AcgBl- previous";
+        for label in [
+            "utf_7",
+            "utf-7",
+            "u7",
+            "unicode-1-1-utf-7",
+            "unicode_escape",
+            "replacement",
+            "iso-2022-kr",
+            "x-user-defined",
+            "\u{85}utf-8",
+        ] {
+            assert_eq!(
+                decode_charset(utf7, Some(label)),
+                (String::from_utf8_lossy(utf7).into_owned(), true),
+                "{label:?}"
+            );
+        }
+        assert_eq!(
+            decode_charset(b"\xe0", Some(" ISO-8859-8-I\t")),
+            ("\u{5d0}".into(), false)
+        );
+        assert_eq!(
+            decode_charset(b"\xa5", Some("x-mac-roman")),
+            ("\u{2022}".into(), false)
+        );
+        assert_eq!(decode_charset(b"\xe9", Some("  ")), ("\u{e9}".into(), true));
+        assert_eq!(decode_charset(b"x", Some("")), ("x".into(), false));
+    }
+
+    /// WHATWG single-byte indexes: 0x80 to 0x9F a legacy table leaves undefined is the C1
+    /// code point (no warning); another undefined octet is U+FFFD (warning).
+    #[test]
+    fn single_byte_undefined_octets() {
+        assert_eq!(
+            decode_charset(b"\x81\x8d", Some("windows-1252")),
+            ("\u{81}\u{8d}".into(), false)
+        );
+        assert_eq!(decode_charset(b"\x81", None), ("\u{81}".into(), true));
+        assert_eq!(
+            decode_charset(b"\xa5", Some("iso-8859-3")),
+            ("\u{fffd}".into(), true)
+        );
+        assert_eq!(
+            decode_charset(b"\xae", Some("koi8-u")),
+            ("\u{45e}".into(), false)
+        );
+    }
+
+    /// §4.3.2: a byte order mark selects its encoding and is removed, whatever the label;
+    /// the same rule applies to encoded words and header values (review round 3,
+    /// blocking 3).
+    #[test]
+    fn byte_order_marks() {
+        assert_eq!(decode_charset(b"\xef\xbb\xbfx", None), ("x".into(), false));
+        assert_eq!(
+            decode_charset(b"\xef\xbb\xbfx", Some("windows-1252")),
+            ("x".into(), false)
+        );
+        assert_eq!(
+            decode_charset(b"\xff\xfeH\0i\0", Some("utf-8")),
+            ("Hi".into(), false)
+        );
+        assert_eq!(
+            decode_charset(b"\xfe\xff\0H\0i", None),
+            ("Hi".into(), false)
+        );
+        assert_eq!(
+            decode_charset(b"\xfe\xff\0H", Some("x-bogus")),
+            ("H".into(), true)
+        );
+        // Only a leading mark: U+FEFF elsewhere is text.
+        assert_eq!(
+            decode_charset(b"x\xef\xbb\xbf", None),
+            ("x\u{feff}".into(), false)
+        );
+        assert_eq!(decode_words("=?UTF-8?Q?=EF=BB=BFx?="), ("x".into(), false));
+        assert_eq!(decode_words("=?utf-16?B?//5BAA==?="), ("A".into(), false));
+        let mut p = Problems::default();
+        let section = parse_headers(b"Subject:\xef\xbb\xbfHi\r\n", &mut p);
+        assert_eq!(section.headers[0].value, "Hi");
+        assert!(!p.charset_fallback);
+        let (b, p) = body(b"Content-Type: text/plain; charset=utf-16\r\n\r\n\xff\xfeH\0i\0");
+        assert_eq!((b.text.as_deref(), p.charset_fallback), (Some("Hi"), false));
+        let (b, _) = body(b"\r\n\xef\xbb\xbfHello");
+        assert_eq!(b.text.as_deref(), Some("Hello"));
+    }
+
+    /// §4.2: a `Q` escape takes exactly two of `0-9 A-F a-f` (review round 3, blocking 2).
+    #[test]
+    fn q_escapes_take_two_hex_digits() {
+        assert_eq!(
+            decode_words("=?utf-8?Q?=+F?="),
+            ("=?utf-8?Q?=+F?=".into(), false)
+        );
+        assert_eq!(
+            decode_words("=?utf-8?Q?=\u{664}\u{661}?="),
+            ("=?utf-8?Q?=\u{664}\u{661}?=".into(), false)
+        );
+        assert_eq!(decode_words("=??Q?abc?="), ("=??Q?abc?=".into(), false));
     }
 
     #[test]

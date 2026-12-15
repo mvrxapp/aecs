@@ -27,6 +27,7 @@
 pub mod address;
 pub mod content;
 pub mod dates;
+mod entities;
 mod hex;
 pub mod html;
 pub mod mime;
