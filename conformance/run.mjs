@@ -129,10 +129,11 @@ for (const [name, fixture] of await fixtures("messages")) {
     metadataSubject: email.metadata?.subject ?? null,
     metadataDate: email.metadata?.date ?? null,
     metadataTimestamp: email.metadata?.timestamp ?? null,
+    contentHtml: email.content?.html ?? null,
   };
   const problems = compare(got, fixture.expected, [
     "messageId", "threadId", "threadIdSource", "rawFull", "rawFullEncoding", "metadataFrom",
-    "metadataSubject", "metadataDate", "metadataTimestamp",
+    "metadataSubject", "metadataDate", "metadataTimestamp", "contentHtml",
   ]);
   for (const warning of fixture.expected.warningsExclude ?? []) {
     if (email?.processing?.warnings?.includes(warning)) problems.push(`warnings: unexpected ${warning}`);

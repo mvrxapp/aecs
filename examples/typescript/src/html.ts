@@ -38,7 +38,7 @@ import {
   html as HTML,
   Parser,
   type TreeAdapter,
-  type Token,
+  Token,
   defaultTreeAdapter,
 } from "parse5";
 
@@ -48,6 +48,12 @@ type P5Document = DefaultTreeAdapterTypes.Document;
 
 /** Most elements open at once. Past it, parsing stops and the rest is left out (a body limit). */
 export const MAX_HTML_DEPTH = 512;
+
+/**
+ * Deepest `<blockquote>` nesting written as `> ` prefixes (AECS-1 §4.3.3). Deeper quotes keep
+ * this prefix, so a run of nested blockquotes cannot make the text grow quadratically.
+ */
+export const MAX_QUOTE_DEPTH = 32;
 /** Most attributes on one tag. Past it, parsing stops and the rest is left out (a body limit). */
 export const MAX_HTML_ATTRIBUTES = 256;
 
@@ -80,7 +86,7 @@ class Renderer {
   }
 
   private push(line: string): void {
-    this.lines.push(this.quoteDepth ? "> ".repeat(this.quoteDepth) + line : line);
+    this.lines.push(this.quoteDepth ? "> ".repeat(Math.min(this.quoteDepth, MAX_QUOTE_DEPTH)) + line : line);
   }
 
   private flush(blankAfter = false): void {
@@ -339,7 +345,12 @@ function parseDocument(html: string): { document: P5Document; truncated: boolean
   };
   const onStartTag = parser.onStartTag;
   parser.onStartTag = function (this: typeof parser, token: Token.TagToken) {
-    if (CUT_TAGS.has(token.tagName)) throw new HtmlCut();
+    if (CUT_TAGS.has(token.tagName)) {
+      // §4.3.3: the leaf is parsed as if its octets ended here, so text the parser still holds
+      // (pending table text) is emitted as at the end of input before the cut.
+      this.onEof({ type: Token.TokenType.EOF, location: null });
+      throw new HtmlCut();
+    }
     onStartTag.call(this, token);
   };
   try {

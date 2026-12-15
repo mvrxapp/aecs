@@ -46,7 +46,7 @@ python3 specs/conformance/verify.py
 ```
 
 The runner prints one line per fixture and a summary such as
-`245 passed, 0 failed, 0 not claimed` (as of this draft), and exits non-zero on any failure. With Python's
+`248 passed, 0 failed, 0 not claimed` (as of this draft), and exits non-zero on any failure. With Python's
 `jsonschema` package installed, it also validates every `normalize` result against the
 JSON Schema. A machine-readable index of this repository is in [`llms.txt`](./llms.txt).
 
@@ -57,7 +57,7 @@ JSON Schema. A machine-readable index of this repository is in [`llms.txt`](./ll
 | Specification | [`specs/AECS-1-ai-email-consumption.md`](./specs/AECS-1-ai-email-consumption.md) | 1.2.0 draft; 1.1.1 is the current stable release |
 | Companion outlines | [`specs/README.md`](./specs/README.md) | AECS-ANN-1 (annotations) and AECS-PROFILES-1 (consumer profiles), draft outlines |
 | JSON Schema | [`specs/schema/normalized-email.schema.json`](./specs/schema/normalized-email.schema.json) | JSON Schema draft 2020-12 |
-| Fixtures | [`specs/conformance/`](./specs/conformance/) | 155 files in 6 groups; `python3 specs/conformance/verify.py` |
+| Fixtures | [`specs/conformance/`](./specs/conformance/) | 158 files in 6 groups; `python3 specs/conformance/verify.py` |
 | Conformance runner | [`conformance/run.mjs`](./conformance/run.mjs) | Node 22; `node conformance/run.mjs -- <driver command>` |
 | TypeScript example | [`examples/typescript/`](./examples/typescript/) | `pnpm install --frozen-lockfile && pnpm build && pnpm test` |
 | Python example | [`examples/python/`](./examples/python/) | `python3 -m unittest discover -s examples/python/tests -v` |
@@ -177,5 +177,7 @@ code. See [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 ## Licence
 
 The specification documents in [`specs/`](./specs/) are CC0 1.0 (public domain), as each
-document states. The code in this repository, including the examples, is MIT; see
-[`LICENSE`](./LICENSE).
+document states, and so are the JSON Schema, the conformance fixtures and `DRIVER.md` beside
+them. The code in this repository, including the examples, the conformance runner and
+`specs/conformance/verify.py`, is MIT; see [`LICENSE`](./LICENSE). Tables generated from the
+WHATWG Encoding and HTML Standards keep their own notice; see [`NOTICE`](./NOTICE).

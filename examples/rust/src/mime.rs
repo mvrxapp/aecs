@@ -1112,7 +1112,11 @@ pub struct Body {
 
 struct Selection {
     leaves: Vec<(bool, String)>,
+    /// The first selected `text/html` leaf, which takes precedence (§4.3.2).
     html: Option<String>,
+    /// The first `text/html` leaf among the unselected alternatives of a `multipart/alternative`
+    /// whose `text/plain` part was selected; used only when no `text/html` leaf was selected.
+    unselected_html: Option<String>,
     attachments: Vec<AttachmentInfo>,
 }
 
@@ -1251,8 +1255,8 @@ fn select(node: &Node<'_>, out: &mut Selection, problems: &mut Problems) {
                     if materially_different(&plain, &html_to_text(&html).text) {
                         problems.alternative_mismatch = true;
                     }
-                    if out.html.is_none() {
-                        out.html = Some(html);
+                    if out.unselected_html.is_none() {
+                        out.unselected_html = Some(html);
                     }
                 }
             }
@@ -1318,6 +1322,7 @@ pub fn read_body(headers: Vec<Header>, body: &[u8], problems: &mut Problems) -> 
     let mut selection = Selection {
         leaves: Vec::new(),
         html: None,
+        unselected_html: None,
         attachments: Vec::new(),
     };
     select(&root, &mut selection, problems);
@@ -1353,7 +1358,7 @@ pub fn read_body(headers: Vec<Header>, body: &[u8], problems: &mut Problems) -> 
     };
     Body {
         text,
-        html: selection.html,
+        html: selection.html.or(selection.unselected_html),
         from_html,
         attachments: selection.attachments,
     }
