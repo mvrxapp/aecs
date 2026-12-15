@@ -3,34 +3,44 @@ title: "3. NormalizedEmail Schema"
 ---
 
 
+Overview. Every property except `messageId` and `threadId` is optional. Types and nullability are defined in [§4](/aecs/specs/aecs-1/06-field-definitions/) and in `specs/schema/normalized-email.schema.json`.
+
 ```json
 {
   "messageId": "string",
   "threadId": "string",
 
   "metadata": {
-    "from":    { "name": "string | null", "email": "string" },
-    "to":      [{ "name": "string | null", "email": "string" }],
-    "cc":      [{ "name": "string | null", "email": "string" }],
-    "bcc":     [{ "name": "string | null", "email": "string" }],
-    "subject": "string | null",
-    "date":    "string | null",
-    "timestamp": "number | null"
+    "from":      "Address | null",
+    "sender":    "Address | null",
+    "replyTo":   ["Address"],
+    "to":        ["Address"],
+    "cc":        ["Address"],
+    "bcc":       ["Address"],
+    "subject":   "string | null",
+    "date":      "string | null",
+    "timestamp": "integer | null",
+    "receivedAt": "string | null",
+    "autoSubmitted": "string | null",
+    "listId":    "string | null"
   },
 
   "content": {
-    "rawFull": "string | null",
-    "raw":     "string | null",
-    "html":    "string | null",
-    "text":    "string | null",
-    "clean":   "string | null",
-    "forAI":   "string | null"
+    "rawFull":  "string | null",
+    "rawFullEncoding": "\"utf8\" | \"base64\" | null",
+    "raw":      "string | null",
+    "html":     "string | null",
+    "text":     "string | null",
+    "clean":    "string | null",
+    "forAI":    "string | null",
+    "segments": [{ "id": "string", "kind": "string", "text": "string" }]
   },
 
   "thread": {
-    "position":  "number | null",
-    "inReplyTo": "string | null",
-    "references": ["string"]
+    "position":   "integer | null",
+    "inReplyTo":  "string | null",
+    "references": ["string"],
+    "threadIdSource": "string | null"
   },
 
   "attachments": [
@@ -38,15 +48,34 @@ title: "3. NormalizedEmail Schema"
       "id":          "string | null",
       "filename":    "string",
       "contentType": "string",
-      "size":        "number",
+      "size":        "integer",
       "cid":         "string | null"
     }
   ],
 
+  "signals": {
+    "isReply":   "boolean | null",
+    "isForward": "boolean | null",
+    "hasListUnsubscribe": "boolean | null"
+  },
+
+  "security": {
+    "verifiedAt":   "string | null",
+    "verifier":     "string | null",
+    "sourceDigest": { "alg": "string", "value": "string" },
+    "authResults":  [{ "method": "string", "result": "string" }],
+    "signatures":   [{ "format": "string", "result": "string" }],
+    "encryption":   { "wasEncrypted": "boolean" }
+  },
+
   "processing": {
-    "processedAt": "string",
-    "specVersion": "string",
-    "cleanFallback": "boolean (optional)"
+    "processedAt":    "string",
+    "specVersion":    "string",
+    "producer":       { "name": "string", "version": "string" },
+    "textSource":     "\"text/plain\" | \"text/html\" | null",
+    "cleanFallback":  "boolean",
+    "forAITruncated": "boolean",
+    "warnings":       ["string"]
   }
 }
 ```

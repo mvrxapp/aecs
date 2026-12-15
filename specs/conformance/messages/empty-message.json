@@ -1,0 +1,17 @@
+{
+  "description": "Zero octets. The producer still returns an object: messageId is synthetic over the empty octet string (the SHA-256 of nothing), threadId is the rule 4 hash of '::' (no From, subject or date), and rawFull is the empty string.",
+  "specSection": "AECS-1 §4.1.1, §4.3, §5.5",
+  "input": {
+    "rawBase64": ""
+  },
+  "expected": {
+    "messageId": "generated-e3b0c44298fc1c149afbf4c8996fb924@aecs.local",
+    "threadId": "71546855d6279ef70d20909b292c42c2dcb02cd06bde01485da52d13e304ebf4",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

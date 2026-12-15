@@ -1,0 +1,21 @@
+{
+  "description": "The first line starts with a space. There is no field to continue, so it is read as a field because it contains ':' (name trimmed): From is read and nothing is skipped.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "IEZyb206IFNhbSA8c2FtQGV4YW1wbGUuY29tPg0KVG86IEFsZXggPGFsZXhAZXhhbXBsZS5vcmc+DQpTdWJqZWN0OiBUZWFtIHVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PVVURi04DQoNClNlZSB0aGUgcmVwb3J0Lg0K"
+  },
+  "expected": {
+    "messageId": "generated-a9caf87692dc8946dffaff10dab08cd0@aecs.local",
+    "threadId": "3f51a451ca21ca92e1729e7caeb618462d7c16a2a4171d12535ec3d7b3e5f95a",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": " From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Team update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee the report.\r\n",
+    "metadataFrom": {
+      "name": "Sam",
+      "email": "sam@example.com"
+    },
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

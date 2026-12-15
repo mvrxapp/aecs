@@ -1,0 +1,17 @@
+{
+  "description": "An authentication result with no verifier or verifiedAt. §4.8 requires both whenever authResults or signatures holds an entry.",
+  "specSection": "AECS-1 §4.8",
+  "valid": false,
+  "instance": {
+    "messageId": "m1@example.com",
+    "threadId": "m1@example.com",
+    "security": {
+      "authResults": [
+        {
+          "method": "dmarc",
+          "result": "pass"
+        }
+      ]
+    }
+  }
+}

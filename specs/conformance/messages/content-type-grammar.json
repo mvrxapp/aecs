@@ -1,0 +1,23 @@
+{
+  "description": "Whitespace around the slash, comments outside quoted strings and a semicolon inside a quoted string all fit the Content-Type grammar, so the charset parameter is read.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS1ncmFtbWFyQGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0IC8gcGxhaW4gKGJvZHkpOyBmb3JtYXQ9ImZsb3dlZDt4IjsgY2hhcnNldD13aW5kb3dzLTEyNTEgKEN5cmlsbGljKQ0KDQrP8Oji5fINCg=="
+  },
+  "expected": {
+    "messageId": "content-type-grammar@example.com",
+    "threadId": "content-type-grammar@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS1ncmFtbWFyQGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0IC8gcGxhaW4gKGJvZHkpOyBmb3JtYXQ9ImZsb3dlZDt4IjsgY2hhcnNldD13aW5kb3dzLTEyNTEgKEN5cmlsbGljKQ0KDQrP8Oji5fINCg==",
+    "textMustContain": [
+      "Привет"
+    ],
+    "textMustNotContain": [],
+    "warningsInclude": [],
+    "warningsExclude": [
+      "charset-fallback",
+      "malformed-mime"
+    ]
+  }
+}

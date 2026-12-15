@@ -4,10 +4,10 @@ title: "Overview"
 
 # AECS-1: AI Email Consumption Specification
 
-**Version:** 1.1.1  
-**Status:** Final  
-**Date:** 2026-10-05
+**Version:** 1.2.0-draft  
+**Status:** Draft  
+**Date:** 2026-12-15  
 **Authors:** MVRX Group  
-**License:** CC0 1.0 (public domain)
+**Licence:** CC0 1.0 (public domain)
 
 ---

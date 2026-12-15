@@ -1,8 +1,9 @@
 # Storage examples
 
-Schemas and code for storing AECS `NormalizedEmail` objects, following
-[AECS-1 Appendix C](../../specs/AECS-1-ai-email-consumption.md#appendix-c-storage-and-indexing-informative).
-The docs site has a guide for each: <https://mvrxapp.github.io/aecs/storage/>.
+Schemas and code for storing AECS `NormalizedEmail` objects, following the
+[storage and indexing guide](../../guides/storage.md). These are examples, not part of the
+specification: AECS-1 says nothing about storage, and conformance does not depend on any
+of this. The docs site has a page for each: <https://mvrxapp.github.io/aecs/storage/>.
 
 | File | What it is | Tested here |
 |---|---|---|
@@ -17,12 +18,12 @@ The docs site has a guide for each: <https://mvrxapp.github.io/aecs/storage/>.
 
 ## Status and limitations
 
-These files show the storage architecture from AECS-1 Appendix C. They are a starting
+These files show the storage architecture from the storage and indexing guide. They are a starting
 point, not a finished storage integration.
 
 - **Reference examples, not a library.** Nothing here is exported from `@mvrx/aecs`. The
   SDK helpers that would wrap them (`d1Init`, `d1Store`, `getThread`, `getMessage`,
-  `listMessages`, AECS-SDK-1 §3.7–3.8) are still **planned**, not implemented.
+  `listMessages`, TypeScript SDK guide §3.7 to 3.8) are still **planned**, not implemented.
 - **Tested:** `to-rows.mjs`, `sqlite.sql` and `sqlite-queries.sql` run in this repo's test
   suite against `node:sqlite`. `postgresql.sql` was checked once by hand against PGlite.
 - **Not tested:** `cloudflare-worker.ts` has not been run in the Workers runtime (it needs
@@ -35,10 +36,23 @@ point, not a finished storage integration.
   `threadId` are required; omitted or `null` fields become empty arrays or `null` columns.
   It throws a `TypeError` if either required field is missing.
 
-`test/storage.test.mjs` runs the tested files and checks that each docs page embeds its
-example file verbatim, so the docs and the files cannot drift apart.
+## Run the checks
 
-The layout in short:
+The tested files run in the TypeScript example's test suite,
+[`examples/typescript/test/storage.test.mjs`](../typescript/test/storage.test.mjs). It also
+checks that each docs page under `docs/src/content/docs/storage/` embeds its example file
+verbatim, so the docs and the files cannot drift apart. From the repository root, with
+Node 22 (for `node:sqlite`):
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm test
+```
+
+If you change a file here, update the matching docs page in the same change.
+
+## Layout
 
 - **Hot** `aecs_messages`: one small row per message with `forai`. Every list, thread and
   LLM query reads only this.

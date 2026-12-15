@@ -1,0 +1,24 @@
+{
+  "description": "A Date value is trimmed of SP and HTAB only, so U+00A0 around it makes it unparseable: metadata.date is null, date-unparseable is added, and with no Message-ID the thread ID comes from rule 4.",
+  "specSection": "AECS-1 §4.2, §6.1",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogwqBNb24sIDI5IEp1biAyMDI2IDA5OjE1OjAwICswODAwwqANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpIZWxsbw0K"
+  },
+  "expected": {
+    "messageId": "generated-112530e233240799c1336ea770e3b8d7@aecs.local",
+    "threadId": "2ae4965b057f42d01949ec770b89514f8f9de2140850c88e20766685bd349565",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Update\r\nDate:  Mon, 29 Jun 2026 09:15:00 +0800 \r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nHello\r\n",
+    "metadataDate": null,
+    "metadataTimestamp": null,
+    "textMustContain": [
+      "Hello"
+    ],
+    "textMustNotContain": [],
+    "warningsInclude": [
+      "date-unparseable",
+      "message-id-synthesized"
+    ]
+  }
+}

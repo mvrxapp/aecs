@@ -1,0 +1,17 @@
+{
+  "description": "No From, Subject, Date or Message-ID. messageId is synthetic and threadId is the rule 4 hash of '::'.",
+  "specSection": "AECS-1 §4.1.1, §5.5, §6",
+  "input": {
+    "rawBase64": "VG86IHRlYW1AZXhhbXBsZS5vcmcNCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpObyBzZW5kZXIsIHN1YmplY3QsIGRhdGUgb3IgTWVzc2FnZS1JRC4NCg=="
+  },
+  "expected": {
+    "messageId": "generated-840470eafcd28c95dccf5ff8020bca84@aecs.local",
+    "threadId": "71546855d6279ef70d20909b292c42c2dcb02cd06bde01485da52d13e304ebf4",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "To: team@example.org\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nNo sender, subject, date or Message-ID.\r\n",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

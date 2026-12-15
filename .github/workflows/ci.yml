@@ -20,8 +20,56 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      # The conformance runner validates normalize output against the JSON Schema when
+      # jsonschema is installed.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install jsonschema==4.26.0
+
+      # Root workspace: the TypeScript example in examples/typescript. Its tests include
+      # the conformance runner (conformance/run.mjs) through conformance/drivers/typescript.mjs.
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test
       - run: python3 specs/conformance/verify.py
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: python -m pip install jsonschema==4.26.0
+      - run: python -m unittest discover -s examples/python/tests -v
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: clippy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The conformance runner validates normalize output against the JSON Schema when
+      # jsonschema is installed.
+      - run: python3 -m pip install jsonschema==4.26.0
+      - run: cargo test --manifest-path examples/rust/Cargo.toml
+      - run: cargo clippy --manifest-path examples/rust/Cargo.toml --all-targets -- -D warnings

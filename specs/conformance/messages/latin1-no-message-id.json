@@ -1,0 +1,17 @@
+{
+  "description": "A message with no Message-ID whose body is Latin-1, so its octets are not valid UTF-8: rawFull is base64 and rawFullEncoding is base64. The synthetic messageId hashes the original octets, never a decoded string. threadId falls back to rule 4, with the From address lowercased, the subject lowercased and trimmed, and the date in UTC: SHA-256 of 'renee@example.com:cafe booking:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.1.1, §4.3, §5.3, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogUmVuZWUgPFJlbmVlQEV4YW1wbGUuY29tPg0KVG86IFNhbSA8c2FtQGV4YW1wbGUuY29tPg0KU3ViamVjdDogQ2FmZSBib29raW5nIA0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PUlTTy04ODU5LTENCg0KU2VlIHlvdSBhdCB0aGUgY2Fm6SBhdCB0ZW4uDQo="
+  },
+  "expected": {
+    "messageId": "generated-f75990380595f3845bc90f76d6582683@aecs.local",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogUmVuZWUgPFJlbmVlQEV4YW1wbGUuY29tPg0KVG86IFNhbSA8c2FtQGV4YW1wbGUuY29tPg0KU3ViamVjdDogQ2FmZSBib29raW5nIA0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PUlTTy04ODU5LTENCg0KU2VlIHlvdSBhdCB0aGUgY2Fm6SBhdCB0ZW4uDQo=",
+    "threadId": "9dbe37bd3729f338d7f01dcf13a2082c1189bf0e61c80860814a24e684b60b13",
+    "threadIdSource": "fallback",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

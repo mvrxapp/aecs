@@ -1,0 +1,36 @@
+{
+  "description": "Unparseable values: ISO 8601 months 00 and 13 are invalid calendar dates (never rolled over), and a final LF is not part of the RFC 5322 grammar.",
+  "specSection": "AECS-1 §6, §6.1",
+  "cases": [
+    {
+      "name": "ISO month 13",
+      "input": "2026-13-15T10:00:00Z",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO month 00",
+      "input": "2026-00-15T10:00:00Z",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Final LF",
+      "input": "Mon, 29 Jun 2026 10:00:00 +0000\n",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO with a final LF",
+      "input": "2026-06-29T10:00:00Z\n",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Valid ISO month 12",
+      "input": "2026-12-15T10:00:00Z",
+      "metadataDate": "2026-12-15T10:00:00Z",
+      "metadataTimestamp": 1797328800
+    }
+  ]
+}

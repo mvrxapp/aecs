@@ -14,7 +14,7 @@ Same tables and keys as the SQLite schema. MySQL-specific choices:
 - `FULLTEXT` on `aecs_bodies.clean` gives basic search.
 
 ```sql
--- AECS storage schema for MySQL 8.0.19+ / InnoDB (AECS-1 Appendix C).
+-- AECS storage schema for MySQL 8.0.19+ / InnoDB (AECS storage and indexing guide).
 -- Same tables and keys as sqlite.sql; rows come from examples/storage/to-rows.mjs.
 -- Keys are CHAR(64) ASCII hashes: raw Message-IDs can be up to 998 bytes, which would not
 -- fit InnoDB's 3072-byte index key limit as utf8mb4. Bodies go in TEXT columns, so the

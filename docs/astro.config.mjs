@@ -4,6 +4,9 @@ import starlight from "@astrojs/starlight";
 export default defineConfig({
   site: "https://mvrxapp.github.io",
   base: "/aecs",
+  redirects: {
+    "/specs/aecs-sdk-1/00-overview": "/aecs/guides/typescript-sdk/00-overview/",
+  },
   integrations: [
     starlight({
       title: "AECS",
@@ -25,13 +28,21 @@ export default defineConfig({
           label: "Specification",
           items: [
             {
-              label: "AECS-1 (v1.1.1, Final)",
+              label: "AECS-1 (1.2.0, Draft)",
               items: [{ autogenerate: { directory: "specs/aecs-1" } }],
             },
+            { label: "AECS-ANN-1 (outline)", link: "/specs/aecs-ann-1/" },
+            { label: "AECS-PROFILES-1 (outline)", link: "/specs/aecs-profiles-1/" },
+          ],
+        },
+        {
+          label: "Guides",
+          items: [
             {
-              label: "AECS-SDK-1 (v0.5.0-draft)",
-              items: [{ autogenerate: { directory: "specs/aecs-sdk-1" } }],
+              label: "TypeScript SDK and Cloudflare",
+              items: [{ autogenerate: { directory: "guides/typescript-sdk" } }],
             },
+            { label: "Storage and indexing", link: "/guides/storage/" },
           ],
         },
         {

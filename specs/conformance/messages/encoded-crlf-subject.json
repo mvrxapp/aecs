@@ -1,0 +1,17 @@
+{
+  "description": "An encoded subject that decodes to CRLF followed by Bcc and Message-ID lines. Decoded text never supplies a header: metadata.bcc is [], messageId is synthetic (there is no Message-ID field), and the CR and LF stay in the decoded subject, so rule 4 hashes 'sam@example.com:' + \"invoice\\r\\nbcc: victim@example.org\\r\\nmessage-id: <injected@example.org>\" + ':2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §5.5, §7.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6ID0/VVRGLTg/UT9JbnZvaWNlPTBEPTBBQmNjOl92aWN0aW09NDBleGFtcGxlLm9yZz0wRD0wQU1lc3NhZ2UtSUQ6Xz0zQ2luamVjdGVkPTQwZXhhbXBsZS5vcmc9M0U/PQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PVVURi04DQoNCkludm9pY2UgYXR0YWNoZWQuDQo="
+  },
+  "expected": {
+    "messageId": "generated-f53b2ac3f22d9b103ba8ebcd328b2f23@aecs.local",
+    "threadId": "cf813291c5f34a2438f80e7fda8a5b3fecdc0046057a0ca46b2b2c6cd5ddc91a",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: =?UTF-8?Q?Invoice=0D=0ABcc:_victim=40example.org=0D=0AMessage-ID:_=3Cinjected=40example.org=3E?=\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nInvoice attached.\r\n",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "description": "The message ends with a CR after the Date value and has no body. A CR that ends the message belongs to the last line ending, so the Date value parses and no line is skipped. No Message-ID, so rule 4 hashes 'sam@example.com:status:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §5.5, §6.1",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFN0YXR1cw0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0="
+  },
+  "expected": {
+    "messageId": "generated-5887ba770055ace2dbbb8c7813ab1291@aecs.local",
+    "threadId": "e839bdcad388d33932c5f2e79f8ec3a80fd137edb4978b0f92f8912dcd95a516",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Status\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r",
+    "metadataSubject": "Status",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

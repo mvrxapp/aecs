@@ -1,0 +1,21 @@
+{
+  "description": "From is an empty group followed by a bare address. The group contributes nothing and metadata.from is the address after it: rule 4 hashes 'ben@example.org:team update:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 \u00a74.2, \u00a75.5",
+  "input": {
+    "rawBase64": "RnJvbTogVW5kaXNjbG9zZWQ6OywgYmVuQGV4YW1wbGUub3JnDQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFRlYW0gdXBkYXRlDQpEYXRlOiBNb24sIDI5IEp1biAyMDI2IDA5OjE1OjAwICswODAwDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9VVRGLTgNCg0KU2VlIHRoZSByZXBvcnQuDQo="
+  },
+  "expected": {
+    "messageId": "generated-c7754cb2f2a7974d2e84dc41aab1be31@aecs.local",
+    "threadId": "589b75c9c382c21415333939ce50dc360be34ee9cfc2e0c6118f4dc9d1d1e1a8",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Undisclosed:;, ben@example.org\r\nTo: Alex <alex@example.org>\r\nSubject: Team update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee the report.\r\n",
+    "metadataFrom": {
+      "name": null,
+      "email": "ben@example.org"
+    },
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

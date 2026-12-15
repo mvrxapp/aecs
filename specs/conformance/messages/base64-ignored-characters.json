@@ -1,0 +1,22 @@
+{
+  "description": "Line breaks, spaces and other characters outside the base64 alphabet are skipped; line breaks, spaces and tabs alone do not make the payload malformed.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGJhc2U2NC1pZ25vcmVkLWNoYXJhY3RlcnNAZXhhbXBsZS5jb20+DQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiBiYXNlNjQNCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQphR1ZzIGJHOGcNCglkMjl5DQpiR1E9DQo="
+  },
+  "expected": {
+    "messageId": "base64-ignored-characters@example.com",
+    "threadId": "base64-ignored-characters@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <base64-ignored-characters@example.com>\r\nContent-Transfer-Encoding: base64\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\naGVs bG8g\r\n\td29y\r\nbGQ=\r\n",
+    "textMustContain": [
+      "hello world"
+    ],
+    "textMustNotContain": [],
+    "warningsInclude": [],
+    "warningsExclude": [
+      "malformed-mime"
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-// Map a NormalizedEmail to storage rows, following AECS-1 Appendix C.
+// Map a NormalizedEmail to storage rows, following the AECS storage and indexing guide.
 //
 // Plain JavaScript with no dependencies (Web Crypto only), so it runs in Node 18+,
 // Cloudflare Workers, Deno and browsers. The SQL, MongoDB and DynamoDB examples in
@@ -86,7 +86,7 @@ export function normalizeEmail(input) {
   };
 }
 
-/** Epoch seconds for the sort key: metadata.timestamp, else processedAt, else now (AECS-1 Appendix C.2). */
+/** Epoch seconds for the sort key: metadata.timestamp, else processedAt, else now (AECS storage guide §2). */
 function sortKey(email, now) {
   if (email.metadata.timestamp !== null) return email.metadata.timestamp;
   const processed = email.processing.processedAt === null ? NaN : Date.parse(email.processing.processedAt);

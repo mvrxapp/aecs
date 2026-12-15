@@ -1,0 +1,22 @@
+{
+  "description": "A quoted charset label is trimmed of ASCII whitespace, so \" windows-1251\\t\" names windows-1251.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNoYXJzZXQtbGFiZWwtYXNjaWktd2hpdGVzcGFjZUBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD0iIHdpbmRvd3MtMTI1MQkiDQoNCs/w6OLl8g0K"
+  },
+  "expected": {
+    "messageId": "charset-label-ascii-whitespace@example.com",
+    "threadId": "charset-label-ascii-whitespace@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNoYXJzZXQtbGFiZWwtYXNjaWktd2hpdGVzcGFjZUBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD0iIHdpbmRvd3MtMTI1MQkiDQoNCs/w6OLl8g0K",
+    "textMustContain": [
+      "Привет"
+    ],
+    "textMustNotContain": [],
+    "warningsInclude": [],
+    "warningsExclude": [
+      "charset-fallback"
+    ]
+  }
+}

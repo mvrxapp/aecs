@@ -1,0 +1,22 @@
+{
+  "description": "When a parameter appears twice the first one counts.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS1kdXBsaWNhdGUtY2hhcnNldEBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD13aW5kb3dzLTEyNTE7IGNoYXJzZXQ9dXRmLTgNCg0Kz/Do4uXyDQo="
+  },
+  "expected": {
+    "messageId": "content-type-duplicate-charset@example.com",
+    "threadId": "content-type-duplicate-charset@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS1kdXBsaWNhdGUtY2hhcnNldEBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD13aW5kb3dzLTEyNTE7IGNoYXJzZXQ9dXRmLTgNCg0Kz/Do4uXyDQo=",
+    "textMustContain": [
+      "Привет"
+    ],
+    "textMustNotContain": [],
+    "warningsInclude": [],
+    "warningsExclude": [
+      "charset-fallback"
+    ]
+  }
+}

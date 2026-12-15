@@ -1,0 +1,18 @@
+AECS
+
+This repository contains data taken or generated from the WHATWG Encoding Standard (its
+index files) and the WHATWG HTML Standard (its named character references), at the commits
+that specs/AECS-1-ai-email-consumption.md section 8 pins, including:
+
+  specs/conformance/encoding/whatwg-indexes.json
+  examples/python/aecs/whatwg_indexes.json
+  examples/typescript/src/cjk-tables.ts
+  examples/typescript/src/single-byte.ts
+  the single-byte tables in specs/conformance/verify.py
+  examples/rust/src/entities.rs
+
+Copyright WHATWG (Apple, Google, Mozilla, Microsoft). The WHATWG Standards are licensed under
+the Creative Commons Attribution 4.0 International License:
+https://creativecommons.org/licenses/by/4.0/
+
+The rest of this repository is licensed as README.md describes.

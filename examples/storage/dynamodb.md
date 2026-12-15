@@ -1,6 +1,6 @@
 # AECS storage layout for Amazon DynamoDB
 
-Single-table design for AECS-1 Appendix C. Item attributes come from
+Single-table design following the AECS storage and indexing guide. Item attributes come from
 [`to-rows.mjs`](./to-rows.mjs). DynamoDB items are capped at 400 KB, so the split matters
 even more here: `forAI` and metadata go in the item, while `text`/`clean` go in a body item
 and `raw.eml`, `body.html` and attachment bytes go in S3 under `blob_prefix`.

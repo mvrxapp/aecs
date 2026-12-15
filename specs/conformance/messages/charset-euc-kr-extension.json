@@ -1,0 +1,22 @@
+{
+  "description": "EUC-KR decodes through the WHATWG euc-kr index, which covers the extended (cp949) syllables: 8C63 is U+B620 and A2E6 is U+20AC.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNoYXJzZXQtZXVjLWtyLWV4dGVuc2lvbkBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1FVUMtS1INCg0KQYxjouZaDQo="
+  },
+  "expected": {
+    "messageId": "charset-euc-kr-extension@example.com",
+    "threadId": "charset-euc-kr-extension@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNoYXJzZXQtZXVjLWtyLWV4dGVuc2lvbkBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1FVUMtS1INCg0KQYxjouZaDQo=",
+    "textMustContain": [
+      "A똠€Z"
+    ],
+    "textMustNotContain": [],
+    "warningsInclude": [],
+    "warningsExclude": [
+      "charset-fallback"
+    ]
+  }
+}

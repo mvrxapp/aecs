@@ -1,0 +1,21 @@
+{
+  "description": "A first header line 'From : sam@example.com' (a space before the colon) is an ordinary From field: the name is trimmed of spaces and tabs. There is no mbox exception. No Message-ID, so rule 4 hashes 'sam@example.com:status:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbSA6IHNhbUBleGFtcGxlLmNvbQ0KVG86IEFsZXggPGFsZXhAZXhhbXBsZS5vcmc+DQpTdWJqZWN0OiBTdGF0dXMNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpTdGF0dXMuDQo="
+  },
+  "expected": {
+    "messageId": "generated-fabc0eb52cd8ce266599d433c1fa2873@aecs.local",
+    "threadId": "e839bdcad388d33932c5f2e79f8ec3a80fd137edb4978b0f92f8912dcd95a516",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From : sam@example.com\r\nTo: Alex <alex@example.org>\r\nSubject: Status\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nStatus.\r\n",
+    "metadataFrom": {
+      "name": null,
+      "email": "sam@example.com"
+    },
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

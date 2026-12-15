@@ -1,0 +1,12 @@
+{
+  "description": "metadata.date written with fullwidth digits. Instants use ASCII digits only (§6).",
+  "specSection": "AECS-1 §6",
+  "valid": false,
+  "instance": {
+    "messageId": "m1@example.com",
+    "threadId": "m1@example.com",
+    "metadata": {
+      "date": "２０２６-06-29T14:32:00Z"
+    }
+  }
+}

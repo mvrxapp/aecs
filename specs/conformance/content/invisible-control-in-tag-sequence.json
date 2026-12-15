@@ -1,0 +1,16 @@
+{
+  "description": "The steps run in order: step 1 removes the ESC (U+001B) between the Tag characters first, which leaves a valid emoji tag sequence (U+1F3F4, the tags for 'gbeng', U+E007F) that step 2 keeps whole.",
+  "specSection": "AECS-1 §4.3.4",
+  "input": {
+    "text": "Flag: x🏴󠁧󠁢󠁥\u001b󠁮󠁧󠁿y"
+  },
+  "expected": {
+    "nonEmpty": true,
+    "mustContain": [
+      "Flag: x🏴󠁧󠁢󠁥󠁮󠁧󠁿y"
+    ],
+    "mustNotContain": [
+      "\u001b"
+    ]
+  }
+}

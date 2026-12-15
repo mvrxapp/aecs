@@ -1,0 +1,21 @@
+{
+  "description": "A B payload without its padding is not valid base64 in groups of four, so 'U2FtaQ' (Sami) and 'Tm90ZXM' (Notes) stay literal. Rule 4 hashes 'sami@example.com:=?utf-8?b?tm90zxm?=:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogPT91dGYtOD9CP1UyRnRhUT89IDxzYW1pQGV4YW1wbGUuY29tPg0KVG86IEFsZXggPGFsZXhAZXhhbXBsZS5vcmc+DQpTdWJqZWN0OiA9P3V0Zi04P0I/VG05MFpYTT89DQpEYXRlOiBNb24sIDI5IEp1biAyMDI2IDA5OjE1OjAwICswODAwDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9VVRGLTgNCg0KU2VlIHRoZSByZXBvcnQuDQo="
+  },
+  "expected": {
+    "messageId": "generated-32478e55dbd4f9b5f663676bb468f565@aecs.local",
+    "threadId": "ba44ec11f7fd25b98836cd176dd67bff13bf86afdf8cbad2ff6606bef5093f4c",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: =?utf-8?B?U2FtaQ?= <sami@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: =?utf-8?B?Tm90ZXM?=\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee the report.\r\n",
+    "metadataFrom": {
+      "name": "=?utf-8?B?U2FtaQ?=",
+      "email": "sami@example.com"
+    },
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

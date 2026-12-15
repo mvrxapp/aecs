@@ -1,0 +1,25 @@
+{
+  "description": "A numeric character reference needs no closing ';': 'display:n&#111ne' is display:none and 'display&#x3a none' is 'display: none'.",
+  "specSection": "AECS-1 §4.3.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGhpZGRlbi1yZWYtM0BleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9odG1sOyBjaGFyc2V0PVVURi04DQoNCjxodG1sPjxib2R5Pg0KPHA+VklTSUJMRS1CRUZPUkU8L3A+DQo8ZGl2IHN0eWxlPSJkaXNwbGF5Om4mIzExMW5lIj5TRUNSRVQtREVDSU1BTDwvZGl2Pg0KPGRpdiBzdHlsZT0iZGlzcGxheSYjeDNhIG5vbmUiPlNFQ1JFVC1IRVg8L2Rpdj4NCjxwPlZJU0lCTEUtQUZURVI8L3A+DQo8L2JvZHk+PC9odG1sPg0K"
+  },
+  "expected": {
+    "messageId": "hidden-ref-3@example.com",
+    "threadId": "hidden-ref-3@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <hidden-ref-3@example.com>\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<html><body>\r\n<p>VISIBLE-BEFORE</p>\r\n<div style=\"display:n&#111ne\">SECRET-DECIMAL</div>\r\n<div style=\"display&#x3a none\">SECRET-HEX</div>\r\n<p>VISIBLE-AFTER</p>\r\n</body></html>\r\n",
+    "textMustContain": [
+      "VISIBLE-BEFORE",
+      "VISIBLE-AFTER"
+    ],
+    "textMustNotContain": [
+      "SECRET-DECIMAL",
+      "SECRET-HEX"
+    ],
+    "warningsInclude": [
+      "hidden-content"
+    ]
+  }
+}

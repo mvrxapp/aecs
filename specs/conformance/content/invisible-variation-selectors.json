@@ -1,0 +1,22 @@
+{
+  "description": "A variation selector that directly follows another is removed, so at most one follows a base character. The step runs after control and Tag removal, so a selector separated from another only by a control or Tag character is removed too. A single selector is kept.",
+  "specSection": "AECS-1 \u00a74.3.4",
+  "input": {
+    "text": "Love it \u2764\ufe0f\ufe0f\ufe0e!\nStar \u2b50\ufe0f\udb40\udd00 ok\nHeart \u2764\ufe0f\u0000\ufe0f end\nTag \u2764\ufe0f\udb40\udc41\ufe0f end\nSun \u2600\ufe0f ok"
+  },
+  "expected": {
+    "nonEmpty": true,
+    "mustContain": [
+      "Love it \u2764\ufe0f!",
+      "Star \u2b50\ufe0f ok",
+      "Heart \u2764\ufe0f end",
+      "Tag \u2764\ufe0f end",
+      "Sun \u2600\ufe0f ok"
+    ],
+    "mustNotContain": [
+      "\ufe0f\ufe0f",
+      "\ufe0f\ufe0e",
+      "\ufe0f\udb40\udd00"
+    ]
+  }
+}

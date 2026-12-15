@@ -1,124 +1,215 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://mvrx.app/schema/aecs-1/normalized-email.schema.json",
+  "$id": "https://mvrx.app/schema/aecs-1/1.2/normalized-email.schema.json",
   "title": "NormalizedEmail",
-  "description": "Machine-readable schema for AECS-1 v1.1.1 NormalizedEmail (see ../AECS-1-ai-email-consumption.md §3-§4). Conformance convention (§10): only messageId/threadId are required anywhere in this document. Every other property MAY be omitted; properties whose prose type is documented as 'X | null' MAY additionally hold an explicit null instead of being omitted — both mean 'not populated' and a conformant consumer MUST treat them identically. x_-prefixed custom fields are permitted at any level per §9 and are the only additional properties this schema accepts beyond what's listed.",
+  "description": "Shape of an AECS-1 1.2 NormalizedEmail (../AECS-1-ai-email-consumption.md §3 and §4). Only messageId and threadId are required. Any other property may be omitted; where the specification allows null, null and omission mean the same thing. Unknown properties are accepted at every level (§9), so a consumer that validates against this schema stays forward-compatible. Producers that want to catch typos can lint for unknown names that lack the x_ prefix. This schema checks shape only, not derivations: use the conformance suite for those.",
   "type": "object",
   "required": ["messageId", "threadId"],
-  "additionalProperties": false,
-  "patternProperties": {
-    "^x_": true
-  },
   "properties": {
-    "messageId": {
-      "type": "string",
-      "minLength": 1,
-      "description": "§4.1 — Message-ID header, angle brackets stripped. Always required, never null."
-    },
-    "threadId": {
-      "type": "string",
-      "minLength": 1,
-      "description": "§4.1, §5 — deterministic threading identifier. Always required, never null."
-    },
-    "metadata": { "$ref": "#/$defs/metadata" },
-    "content": { "$ref": "#/$defs/content" },
-    "thread": { "$ref": "#/$defs/thread" },
+    "messageId": { "type": "string", "minLength": 1, "description": "§4.1. Never null." },
+    "threadId": { "type": "string", "minLength": 1, "description": "§4.1, §5. Never null." },
+    "metadata": { "anyOf": [{ "$ref": "#/$defs/metadata" }, { "type": "null" }] },
+    "content": { "anyOf": [{ "$ref": "#/$defs/content" }, { "type": "null" }] },
+    "thread": { "anyOf": [{ "$ref": "#/$defs/thread" }, { "type": "null" }] },
     "attachments": {
       "type": "array",
-      "description": "§4.5 — empty array if there are no attachments (not omitted, not null).",
+      "description": "§4.5. An array when populated, never null.",
       "items": { "$ref": "#/$defs/attachment" }
     },
-    "processing": { "$ref": "#/$defs/processing" }
+    "processing": { "anyOf": [{ "$ref": "#/$defs/processing" }, { "type": "null" }] },
+    "signals": { "anyOf": [{ "$ref": "#/$defs/signals" }, { "type": "null" }] },
+    "security": { "anyOf": [{ "$ref": "#/$defs/security" }, { "type": "null" }] }
   },
   "$defs": {
-    "isoDateTimeUtc": {
+    "instantUtc": {
       "type": "string",
-      "description": "§6 — ISO 8601, UTC only, explicit Z or +00:00 offset required.",
-      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|\\+00:00)$"
+      "description": "§6. UTC, Z suffix, second precision, ASCII digits.",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
     },
+    "nullableInstantUtc": { "anyOf": [{ "$ref": "#/$defs/instantUtc" }, { "type": "null" }] },
+    "nullableString": { "type": ["string", "null"] },
     "address": {
       "type": "object",
-      "additionalProperties": false,
-      "patternProperties": { "^x_": true },
       "required": ["email"],
       "properties": {
         "name": { "type": ["string", "null"] },
-        "email": { "type": "string", "minLength": 3 }
+        "email": { "type": "string", "minLength": 1 }
+      }
+    },
+    "nullableAddress": { "anyOf": [{ "$ref": "#/$defs/address" }, { "type": "null" }] },
+    "addressList": { "type": "array", "items": { "$ref": "#/$defs/address" } },
+    "algorithm": {
+      "type": "object",
+      "description": "§4.8. Unknown registries and ids are valid and mean unknown assurance.",
+      "required": ["registry", "id"],
+      "properties": {
+        "registry": { "type": "string", "minLength": 1, "description": "dkim, openpgp-pk, oid, or an x_ registry." },
+        "id": { "type": "string", "minLength": 1 }
       }
     },
     "metadata": {
       "type": "object",
-      "additionalProperties": false,
-      "patternProperties": { "^x_": true },
       "properties": {
-        "from": { "$ref": "#/$defs/address" },
-        "to": { "type": "array", "items": { "$ref": "#/$defs/address" } },
-        "cc": { "type": "array", "items": { "$ref": "#/$defs/address" } },
-        "bcc": { "type": "array", "items": { "$ref": "#/$defs/address" } },
-        "subject": { "type": ["string", "null"] },
-        "date": {
-          "description": "§4.2, §6 — null if Date header absent/unparseable.",
-          "oneOf": [{ "$ref": "#/$defs/isoDateTimeUtc" }, { "type": "null" }]
-        },
-        "timestamp": {
-          "type": ["integer", "null"],
-          "description": "§2, §4.2 — Unix epoch seconds, integer. null under the same condition as metadata.date."
-        }
+        "from": { "$ref": "#/$defs/nullableAddress", "description": "§4.2. null when From holds no mailbox." },
+        "sender": { "$ref": "#/$defs/nullableAddress" },
+        "replyTo": { "$ref": "#/$defs/addressList" },
+        "to": { "$ref": "#/$defs/addressList" },
+        "cc": { "$ref": "#/$defs/addressList" },
+        "bcc": { "$ref": "#/$defs/addressList" },
+        "subject": { "$ref": "#/$defs/nullableString" },
+        "date": { "$ref": "#/$defs/nullableInstantUtc" },
+        "timestamp": { "type": ["integer", "null"] },
+        "receivedAt": { "$ref": "#/$defs/nullableInstantUtc" },
+        "autoSubmitted": { "$ref": "#/$defs/nullableString" },
+        "listId": { "$ref": "#/$defs/nullableString" }
+      }
+    },
+    "segment": {
+      "type": "object",
+      "required": ["id", "kind", "text"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^s(0|[1-9][0-9]*)$" },
+        "kind": { "type": "string", "minLength": 1, "description": "authored, quoted-context, forwarded, omission-marker. Unknown kinds are read as authored." },
+        "text": { "type": "string" }
       }
     },
     "content": {
       "type": "object",
-      "additionalProperties": false,
-      "patternProperties": { "^x_": true },
       "properties": {
-        "rawFull": { "type": ["string", "null"] },
-        "raw":     { "type": ["string", "null"] },
-        "html":    { "type": ["string", "null"] },
-        "text":    { "type": ["string", "null"] },
-        "clean":   { "type": ["string", "null"] },
-        "forAI":   { "type": ["string", "null"] }
+        "rawFull": { "$ref": "#/$defs/nullableString" },
+        "rawFullEncoding": { "enum": ["utf8", "base64", null] },
+        "raw": { "$ref": "#/$defs/nullableString", "deprecated": true },
+        "html": { "$ref": "#/$defs/nullableString" },
+        "text": { "$ref": "#/$defs/nullableString" },
+        "clean": { "$ref": "#/$defs/nullableString" },
+        "forAI": { "$ref": "#/$defs/nullableString" },
+        "segments": {
+          "anyOf": [{ "type": "array", "items": { "$ref": "#/$defs/segment" } }, { "type": "null" }]
+        }
       }
     },
     "thread": {
       "type": "object",
-      "additionalProperties": false,
-      "patternProperties": { "^x_": true },
       "properties": {
-        "position": {
-          "type": ["integer", "null"],
-          "minimum": 0,
-          "description": "§4.4 — null unless computed from a fully-available, timestamp-sorted thread."
-        },
-        "inReplyTo": { "type": ["string", "null"] },
-        "references": { "type": "array", "items": { "type": "string" } }
+        "position": { "type": ["integer", "null"], "minimum": 0 },
+        "inReplyTo": { "$ref": "#/$defs/nullableString" },
+        "references": { "type": "array", "items": { "type": "string" } },
+        "threadIdSource": { "enum": ["references", "in-reply-to", "message-id", "fallback", null] }
       }
     },
     "attachment": {
       "type": "object",
-      "additionalProperties": false,
-      "patternProperties": { "^x_": true },
       "required": ["filename", "contentType", "size"],
       "properties": {
-        "id": {
-          "type": ["string", "null"],
-          "description": "§4.5 — optional stable id, e.g. `${messageId}:${index}`."
-        },
-        "filename":    { "type": "string" },
+        "id": { "$ref": "#/$defs/nullableString" },
+        "filename": { "type": "string", "description": "Empty string when the part has no filename." },
         "contentType": { "type": "string", "minLength": 1 },
-        "size":        { "type": "integer", "minimum": 0 },
-        "cid":         { "type": ["string", "null"] }
+        "size": { "type": "integer", "minimum": 0 },
+        "cid": { "$ref": "#/$defs/nullableString" }
       }
     },
     "processing": {
       "type": "object",
-      "additionalProperties": false,
-      "patternProperties": { "^x_": true },
+      "required": ["specVersion"],
       "properties": {
-        "processedAt": { "$ref": "#/$defs/isoDateTimeUtc" },
-        "specVersion": { "type": "string", "minLength": 1 },
-        "cleanFallback": {
-          "type": "boolean",
-          "description": "§4.3.1 rule 6 — true when cleanup would have emptied a non-empty body, so content.clean holds text instead."
+        "processedAt": { "$ref": "#/$defs/instantUtc" },
+        "specVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" },
+        "producer": {
+          "type": "object",
+          "required": ["name", "version"],
+          "properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+        },
+        "textSource": { "enum": ["text/plain", "text/html", null] },
+        "cleanFallback": { "type": "boolean" },
+        "forAITruncated": { "type": "boolean" },
+        "warnings": {
+          "type": "array",
+          "description": "§4.6. Registered: message-id-synthesized, date-unparseable, duplicate-header, charset-fallback, malformed-mime, body-truncated, opaque-body, hidden-content, alternative-mismatch. Others use the x_ prefix; unknown values are valid.",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "signals": {
+      "type": "object",
+      "properties": {
+        "isReply": { "type": ["boolean", "null"] },
+        "isForward": { "type": ["boolean", "null"] },
+        "hasListUnsubscribe": { "type": ["boolean", "null"] }
+      }
+    },
+    "security": {
+      "type": "object",
+      "description": "§4.8. When authResults or signatures holds an entry, verifier and verifiedAt are required and non-null.",
+      "if": {
+        "anyOf": [
+          { "required": ["authResults"], "properties": { "authResults": { "type": "array", "minItems": 1 } } },
+          { "required": ["signatures"], "properties": { "signatures": { "type": "array", "minItems": 1 } } }
+        ]
+      },
+      "then": {
+        "required": ["verifier", "verifiedAt"],
+        "properties": {
+          "verifier": { "type": "string", "minLength": 1 },
+          "verifiedAt": { "$ref": "#/$defs/instantUtc" }
+        }
+      },
+      "properties": {
+        "verifiedAt": { "$ref": "#/$defs/nullableInstantUtc" },
+        "verifier": { "$ref": "#/$defs/nullableString" },
+        "sourceDigest": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": ["alg", "value"],
+              "properties": {
+                "alg": { "type": "string", "minLength": 1 },
+                "value": { "type": "string", "pattern": "^[0-9a-f]+$" }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "authResults": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["method", "result"],
+            "properties": {
+              "method": { "type": "string", "minLength": 1 },
+              "result": { "type": "string", "minLength": 1 },
+              "algorithm": { "$ref": "#/$defs/algorithm" },
+              "properties": { "type": "object", "additionalProperties": { "type": "string" } }
+            }
+          }
+        },
+        "signatures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["format", "result"],
+            "properties": {
+              "format": { "type": "string", "minLength": 1 },
+              "result": { "type": "string", "minLength": 1 },
+              "algorithm": { "$ref": "#/$defs/algorithm" },
+              "signer": { "type": "string" },
+              "keyFingerprint": { "type": "string" }
+            }
+          }
+        },
+        "encryption": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": ["wasEncrypted"],
+              "properties": {
+                "wasEncrypted": { "type": "boolean" },
+                "format": { "type": "string" },
+                "decrypted": { "type": "boolean" },
+                "algorithm": { "$ref": "#/$defs/algorithm" }
+              }
+            },
+            { "type": "null" }
+          ]
         }
       }
     }

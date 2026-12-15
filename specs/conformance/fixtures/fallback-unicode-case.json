@@ -1,0 +1,17 @@
+{
+  "description": "Rule 4 with non-ASCII case mapping. Both from_email and the subject use the locale-independent full default lowercase mapping: U+0130 (capital I with dot above) becomes U+0069 U+0307, and a capital sigma at the end of a word becomes final sigma U+03C2. A Turkish-locale or simple one-to-one mapping gives a different hash. Hash input: 'élodie@example.org:i̇stanbul οδυσσευς:2026-06-29T10:00:00Z', NFC-normalised (unchanged by NFC).",
+  "specSection": "AECS-1 §5.5",
+  "input": {
+    "messageId": null,
+    "inReplyTo": null,
+    "references": [],
+    "from": "ÉLODIE@EXAMPLE.ORG",
+    "subject": "İSTANBUL ΟΔΥΣΣΕΥΣ",
+    "date": "2026-06-29T10:00:00Z"
+  },
+  "expected": {
+    "threadId": "5231abf5782f19871757e8a8ba7df47114f91453ae6e0737c11e2fcc4a6f193f",
+    "metadataDate": "2026-06-29T10:00:00Z",
+    "metadataTimestamp": 1782727200
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "description": "A Message-ID with two @ characters is not valid, so messageId is synthetic and rule 4 hashes 'sam@example.com:two at signs:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.1.1, §5.1, §5.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFR3byBhdCBzaWducw0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGFAYkBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpIZWxsby4NCg=="
+  },
+  "expected": {
+    "messageId": "generated-89a9d7f9550e226093f837e4f3b64d62@aecs.local",
+    "threadId": "aabfa63f5fc8dfb7160e1f6eb46a88dba41fe0803c1cb441e42ffa2880d67bb7",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Two at signs\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <a@b@example.com>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nHello.\r\n",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

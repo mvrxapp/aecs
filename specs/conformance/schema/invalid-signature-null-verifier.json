@@ -1,0 +1,19 @@
+{
+  "description": "A signature result with verifier null. §4.8 requires verifier and verifiedAt to be non-null whenever results are present.",
+  "specSection": "AECS-1 §4.8",
+  "valid": false,
+  "instance": {
+    "messageId": "m1@example.com",
+    "threadId": "m1@example.com",
+    "security": {
+      "verifiedAt": "2026-06-29T14:32:04Z",
+      "verifier": null,
+      "signatures": [
+        {
+          "format": "smime",
+          "result": "pass"
+        }
+      ]
+    }
+  }
+}

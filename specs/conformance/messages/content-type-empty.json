@@ -1,0 +1,18 @@
+{
+  "description": "An empty Content-Type value does not match the grammar, so it is malformed and the body is opaque.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS1lbXB0eUBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogDQoNCs/w6OLl8g0K"
+  },
+  "expected": {
+    "messageId": "content-type-empty@example.com",
+    "threadId": "content-type-empty@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGNvbnRlbnQtdHlwZS1lbXB0eUBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogDQoNCs/w6OLl8g0K",
+    "warningsInclude": [
+      "malformed-mime",
+      "opaque-body"
+    ]
+  }
+}

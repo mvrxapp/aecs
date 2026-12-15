@@ -1,0 +1,127 @@
+{
+  "description": "Adversarial References and In-Reply-To values: whitespace and controls inside IDs, unclosed comments and bare-LF folds.",
+  "specSection": "AECS-1 §5, §5.1, §5.2, §5.3",
+  "cases": [
+    {
+      "name": "space-inside-brackets",
+      "description": "Whitespace inside angle brackets: no bracketed ID, and every split piece contains a bracket, so nothing is extracted",
+      "input": {
+        "references": "<a1 @example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [],
+        "inReplyTo": null,
+        "threadId": "c3@example.com",
+        "threadIdSource": "message-id"
+      }
+    },
+    {
+      "name": "unclosed-comment",
+      "description": "An unclosed comment runs to the end of the value, so the IDs inside it are not extracted",
+      "input": {
+        "references": "(see <a1@example.com> <b2@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [],
+        "inReplyTo": null,
+        "threadId": "c3@example.com",
+        "threadIdSource": "message-id"
+      }
+    },
+    {
+      "name": "comment-then-id",
+      "description": "A closed comment is removed and the ID after it is kept",
+      "input": {
+        "references": "(earlier thread) <a1@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [
+          "a1@example.com"
+        ],
+        "inReplyTo": null,
+        "threadId": "a1@example.com",
+        "threadIdSource": "references"
+      }
+    },
+    {
+      "name": "bare-lf-fold",
+      "description": "A fold with a bare LF unfolds like CRLF",
+      "input": {
+        "references": "<a1@example.com>\n <b2@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [
+          "a1@example.com",
+          "b2@example.com"
+        ],
+        "inReplyTo": null,
+        "threadId": "a1@example.com",
+        "threadIdSource": "references"
+      }
+    },
+    {
+      "name": "unicode-space-inside-brackets",
+      "description": "U+00A0 is whitespace, so the first bracketed value is not an ID; the second is",
+      "input": {
+        "references": "<a1 @example.com> <b2@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [
+          "b2@example.com"
+        ],
+        "inReplyTo": null,
+        "threadId": "b2@example.com",
+        "threadIdSource": "references"
+      }
+    },
+    {
+      "name": "control-in-id",
+      "description": "An extracted ID that contains a control character is listed but is not valid, so it is skipped",
+      "input": {
+        "references": "<a1\u0001@example.com> <b2@example.com>",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [
+          "a1\u0001@example.com",
+          "b2@example.com"
+        ],
+        "inReplyTo": null,
+        "threadId": "b2@example.com",
+        "threadIdSource": "references"
+      }
+    },
+    {
+      "name": "in-reply-to-with-comment",
+      "description": "In-Reply-To with a trailing comment. thread.inReplyTo is the extracted p1@example.com. For threading the whole value is tested, and it contains whitespace, so it is not a valid Message-ID and rule 3 applies",
+      "input": {
+        "inReplyTo": "<p1@example.com> (Bob's message of Monday)",
+        "messageId": "<c3@example.com>"
+      },
+      "expected": {
+        "references": [],
+        "inReplyTo": "p1@example.com",
+        "threadId": "c3@example.com",
+        "threadIdSource": "message-id"
+      }
+    },
+    {
+      "name": "whitespace-in-message-id",
+      "description": "Whitespace inside a Message-ID makes it not valid; with nothing else valid, rule 4 applies to an empty From, subject and date",
+      "input": {
+        "messageId": "<foo bar@example.com>"
+      },
+      "expected": {
+        "references": [],
+        "inReplyTo": null,
+        "threadId": "71546855d6279ef70d20909b292c42c2dcb02cd06bde01485da52d13e304ebf4",
+        "threadIdSource": "fallback"
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "description": "Two Message-ID fields. The first occurrence is used, and it is not valid, so messageId is synthetic even though the second field is valid. threadId is the rule 4 hash of 'sam@example.com:duplicate ids:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.1.1, §4.2, §5.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IER1cGxpY2F0ZSBJRHMNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCk1lc3NhZ2UtSUQ6IDxuby1hdC1zaWduPg0KTWVzc2FnZS1JRDogPHNlY29uZEBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpPbmx5IHRoZSBmaXJzdCBNZXNzYWdlLUlEIGNvdW50cy4NCg=="
+  },
+  "expected": {
+    "messageId": "generated-f263d5bf54ea2706bc40fac7e0aee91b@aecs.local",
+    "threadId": "e21bbd2f53635b67166f40f320bad7af0498b0d16f56eb41a5dd63dab77dd420",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Duplicate IDs\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <no-at-sign>\r\nMessage-ID: <second@example.com>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nOnly the first Message-ID counts.\r\n",
+    "warningsInclude": [
+      "duplicate-header",
+      "message-id-synthesized"
+    ]
+  }
+}

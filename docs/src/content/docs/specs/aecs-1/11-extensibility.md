@@ -3,11 +3,8 @@ title: "9. Extensibility"
 ---
 
 
-Implementations MAY add fields to `NormalizedEmail` or any nested object provided they:
+A producer MAY add fields to `NormalizedEmail` or any nested object. Custom field names MUST start with `x_`, and SHOULD use `x_<vendor>_<name>` (for example `x_acme_score`). The prefix `x_aecs_` is reserved for AECS companion documents. Custom fields MUST NOT change the meaning of fields defined here.
 
-- Do not reuse names defined in this specification with a different type or semantics.
-- Use a namespaced key for custom fields (e.g. `"x_myapp_score": 0.87`).
-
-Consumers MUST ignore unknown fields to remain forward-compatible.
+Consumers MUST ignore fields they do not recognise, including fields added by later AECS-1 versions. Validation against the published schema is a producer check; the schema accepts unknown properties so that a consumer validating against it stays forward-compatible.
 
 ---

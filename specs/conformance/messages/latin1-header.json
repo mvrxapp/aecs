@@ -1,0 +1,18 @@
+{
+  "description": "A Subject field whose octets are not valid UTF-8. It is decoded as windows-1252 (so 0x80 is the euro sign, not a C1 control) and charset-fallback is added. The octets are not valid UTF-8, so rawFull is base64. Rule 4 hashes 'sam@example.com:crème brûlée € 5:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §4.3, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IENy6G1lIGJy+2zpZSCAIDUNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpEZXNzZXJ0IG1lbnUuDQo="
+  },
+  "expected": {
+    "messageId": "generated-8977a48bd83f1d07c0e884abd92a68a8@aecs.local",
+    "threadId": "ef28fd990bcae2f02904957082a829e87c4fc30ffd2a496d7b952db60ccaa90f",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IENy6G1lIGJy+2zpZSCAIDUNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpEZXNzZXJ0IG1lbnUuDQo=",
+    "warningsInclude": [
+      "charset-fallback",
+      "message-id-synthesized"
+    ]
+  }
+}

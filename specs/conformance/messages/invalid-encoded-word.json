@@ -1,0 +1,17 @@
+{
+  "description": "'X' is not an RFC 2047 encoding, so the encoded word is not valid and stays literal. Rule 4 hashes 'sam@example.com:=?utf-8?x?sgvsbg8=?= world:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6ID0/VVRGLTg/WD9TR1ZzYkc4PT89IHdvcmxkDQpEYXRlOiBNb24sIDI5IEp1biAyMDI2IDA5OjE1OjAwICswODAwDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9VVRGLTgNCg0KSGVsbG8uDQo="
+  },
+  "expected": {
+    "messageId": "generated-1089ca39f9ab3ac57883268e032c1431@aecs.local",
+    "threadId": "204d2858b383c9e543a026b118ab2f7f4798ae7ded422174586d57afeaf66830",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: =?UTF-8?X?SGVsbG8=?= world\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nHello.\r\n",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

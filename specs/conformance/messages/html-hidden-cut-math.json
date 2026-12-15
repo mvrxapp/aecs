@@ -1,0 +1,23 @@
+{
+  "description": "A math start tag ends the readable content, even inside a hidden element whose end tag follows it.",
+  "specSection": "AECS-1 §4.3.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGh0bWwtaGlkZGVuLWN1dC1tYXRoQGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWw7IGNoYXJzZXQ9VVRGLTgNCg0KPHA+VklTSUJMRS1CRUZPUkU8L3A+PGRpdiBoaWRkZW4+PG1hdGg+PG1pPjwvZGl2PlNFQ1JFVA=="
+  },
+  "expected": {
+    "messageId": "html-hidden-cut-math@example.com",
+    "threadId": "html-hidden-cut-math@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <html-hidden-cut-math@example.com>\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>VISIBLE-BEFORE</p><div hidden><math><mi></div>SECRET",
+    "textMustContain": [
+      "VISIBLE-BEFORE"
+    ],
+    "textMustNotContain": [
+      "SECRET"
+    ],
+    "warningsInclude": [
+      "hidden-content"
+    ]
+  }
+}

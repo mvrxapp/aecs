@@ -1,0 +1,36 @@
+{
+  "description": "AECS-1 1.2 narrowings: a year has at most four digits, and a numeric zone outside hours 00 to 23 and minutes 00 to 59 makes the value unparseable.",
+  "specSection": "AECS-1 \u00a76.1, \u00a78.1",
+  "cases": [
+    {
+      "name": "Four-digit year with a leading zero",
+      "input": "1 Jan 0999 00:00:00 +0000",
+      "metadataDate": "0999-01-01T00:00:00Z",
+      "metadataTimestamp": -30641760000
+    },
+    {
+      "name": "Five-digit year with a leading zero is unparseable",
+      "input": "1 Jan 02026 00:00:00 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Five-digit year is unparseable",
+      "input": "1 Jan 10000 00:00:00 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Zone hours 99 is unparseable",
+      "input": "29 Jun 2026 14:32:00 +9900",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Zone minutes 99 is unparseable",
+      "input": "29 Jun 2026 14:32:00 -0099",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    }
+  ]
+}

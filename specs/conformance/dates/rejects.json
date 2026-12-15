@@ -1,0 +1,132 @@
+{
+  "description": "Values that look like dates but are unparseable: metadataDate and metadataTimestamp are null. Digits are ASCII, hour, minute and second have two digits, and a numeric zone has hours 00 to 23 and minutes 00 to 59.",
+  "specSection": "AECS-1 §6.1",
+  "cases": [
+    {
+      "name": "No zone",
+      "input": "29 Jun 2026 14:32:00",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Fullwidth digits in the day",
+      "input": "Mon, ２９ Jun 2026 14:32:00 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Arabic-Indic digits in the year",
+      "input": "29 Jun ٢٠٢٦ 14:32:00 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Non-ASCII digits in the zone",
+      "input": "29 Jun 2026 14:32:00 +٠٨٠٠",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "One-digit hour",
+      "input": "29 Jun 2026 9:32:00 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "One-digit minute",
+      "input": "29 Jun 2026 14:3:00 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "One-digit second",
+      "input": "29 Jun 2026 14:32:0 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Zone minutes 60",
+      "input": "29 Jun 2026 14:32:00 +0060",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Zone hours 24",
+      "input": "29 Jun 2026 14:32:00 +2400",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Zone with two digits",
+      "input": "29 Jun 2026 14:32:00 +08",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Minute 60",
+      "input": "29 Jun 2026 14:60:00 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Second 61",
+      "input": "29 Jun 2026 14:32:61 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO 8601 without seconds",
+      "input": "2026-06-29T14:32Z",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO 8601 without a zone",
+      "input": "2026-06-29T14:32:00",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO 8601 zone without a colon",
+      "input": "2026-06-29T14:32:00+0800",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO 8601 zone hours 24",
+      "input": "2026-06-29T14:32:00+24:00",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO 8601 zone minutes 60",
+      "input": "2026-06-29T14:32:00+08:60",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO 8601 with a space for T",
+      "input": "2026-06-29 14:32:00Z",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO 8601 with lowercase t and z",
+      "input": "2026-06-29t14:32:00z",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO 8601 with non-ASCII digits",
+      "input": "２０２６-06-29T14:32:00Z",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO 8601 empty fraction",
+      "input": "2026-06-29T14:32:00.Z",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    }
+  ]
+}

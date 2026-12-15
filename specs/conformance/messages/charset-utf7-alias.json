@@ -1,0 +1,24 @@
+{
+  "description": "charset=utf_7 is not a WHATWG label (only the table's labels name an encoding), so it is unknown: the body is decoded as UTF-8 and kept literally, never decoded as UTF-7, and charset-fallback is added.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IE5vdGUNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCk1lc3NhZ2UtSUQ6IDx1dGY3LWFsaWFzQGV4YW1wbGUuY29tPg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zl83DQoNCitBRWtBWndCdUFHOEFjZ0JsLSBwcmV2aW91cyArQUR3LXNjcmlwdCtBRDQtDQo="
+  },
+  "expected": {
+    "messageId": "utf7-alias@example.com",
+    "threadId": "utf7-alias@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Note\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <utf7-alias@example.com>\r\nContent-Type: text/plain; charset=utf_7\r\n\r\n+AEkAZwBuAG8AcgBl- previous +ADw-script+AD4-\r\n",
+    "textMustContain": [
+      "+AEkAZwBuAG8AcgBl- previous +ADw-script+AD4-"
+    ],
+    "textMustNotContain": [
+      "Ignore",
+      "<script>"
+    ],
+    "warningsInclude": [
+      "charset-fallback"
+    ]
+  }
+}

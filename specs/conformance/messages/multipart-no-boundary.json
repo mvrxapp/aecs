@@ -1,0 +1,18 @@
+{
+  "description": "A multipart Content-Type with no boundary parameter is malformed: it is not descended into, so it is an attachment, no text leaf is selected, and malformed-mime and opaque-body are added.",
+  "specSection": "AECS-1 §4.3.2",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFVwZGF0ZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPG5vLWJvdW5kYXJ5LTFAZXhhbXBsZS5jb20+DQpNSU1FLVZlcnNpb246IDEuMA0KQ29udGVudC1UeXBlOiBtdWx0aXBhcnQvbWl4ZWQNCg0KLS14DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW4NCg0KSGVsbG8uDQotLXgtLQ0K"
+  },
+  "expected": {
+    "messageId": "no-boundary-1@example.com",
+    "threadId": "no-boundary-1@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Update\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <no-boundary-1@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nHello.\r\n--x--\r\n",
+    "warningsInclude": [
+      "malformed-mime",
+      "opaque-body"
+    ]
+  }
+}

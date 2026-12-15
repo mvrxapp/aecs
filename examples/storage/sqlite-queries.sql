@@ -1,5 +1,5 @@
 -- Named queries for examples/storage/sqlite.sql (SQLite and Cloudflare D1).
--- Every read uses an index; none scans aecs_messages. test/storage.test.mjs runs each one.
+-- Every read uses an index; none scans aecs_messages. examples/typescript/test/storage.test.mjs runs each one.
 -- Parameters are positional (?1, ?2 …) so they work with D1's .bind() and node:sqlite.
 
 -- name: insert_message

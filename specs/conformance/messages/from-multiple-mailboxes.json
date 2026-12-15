@@ -1,0 +1,21 @@
+{
+  "description": "From lists a bare address, then a named one. metadata.from is the first entry, not the first angle-bracketed address: rule 4 hashes 'ana@example.com:quarterly report:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 \u00a74.2, \u00a75.5",
+  "input": {
+    "rawBase64": "RnJvbTogYW5hQGV4YW1wbGUuY29tLCBCZW4gPGJlbkBleGFtcGxlLm9yZz4NClRvOiBBbGV4IDxhbGV4QGV4YW1wbGUub3JnPg0KU3ViamVjdDogUXVhcnRlcmx5IHJlcG9ydA0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PVVURi04DQoNClNlZSB0aGUgcmVwb3J0Lg0K"
+  },
+  "expected": {
+    "messageId": "generated-00a31ce5daead91f676ed04dcf21f55f@aecs.local",
+    "threadId": "13f0f4aada1ca91f44c42321f339420c2af33b421bc11db2ff4689c841ca47fe",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: ana@example.com, Ben <ben@example.org>\r\nTo: Alex <alex@example.org>\r\nSubject: Quarterly report\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee the report.\r\n",
+    "metadataFrom": {
+      "name": null,
+      "email": "ana@example.com"
+    },
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

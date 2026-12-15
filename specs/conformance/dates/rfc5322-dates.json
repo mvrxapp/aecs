@@ -1,0 +1,102 @@
+{
+  "description": "RFC 5322 Date header values and the metadata.date and metadata.timestamp every producer MUST derive from them.",
+  "specSection": "AECS-1 §6.1",
+  "cases": [
+    {
+      "name": "Standard form",
+      "input": "Mon, 29 Jun 2026 14:32:00 +0000",
+      "metadataDate": "2026-06-29T14:32:00Z",
+      "metadataTimestamp": 1782743520
+    },
+    {
+      "name": "Wrong day-of-week is ignored",
+      "input": "Sun, 29 Jun 2026 14:32:00 +0000",
+      "metadataDate": "2026-06-29T14:32:00Z",
+      "metadataTimestamp": 1782743520
+    },
+    {
+      "name": "No day-of-week, no seconds, positive offset",
+      "input": "29 Jun 2026 14:32 +0800",
+      "metadataDate": "2026-06-29T06:32:00Z",
+      "metadataTimestamp": 1782714720
+    },
+    {
+      "name": "Two-digit year below 50 and obsolete US zone",
+      "input": "Tue, 1 Jul 03 10:00:00 EST",
+      "metadataDate": "2003-07-01T15:00:00Z",
+      "metadataTimestamp": 1057071600
+    },
+    {
+      "name": "Two-digit year 50 or above and leap second",
+      "input": "Fri, 31 Dec 99 23:59:60 GMT",
+      "metadataDate": "1999-12-31T23:59:59Z",
+      "metadataTimestamp": 946684799
+    },
+    {
+      "name": "-0000 means +0000",
+      "input": "Mon, 29 Jun 2026 14:32:00 -0000",
+      "metadataDate": "2026-06-29T14:32:00Z",
+      "metadataTimestamp": 1782743520
+    },
+    {
+      "name": "Obsolete daylight zone",
+      "input": "Mon, 29 Jun 2026 14:32:00 PDT",
+      "metadataDate": "2026-06-29T21:32:00Z",
+      "metadataTimestamp": 1782768720
+    },
+    {
+      "name": "Military zone letter is +0000",
+      "input": "Mon, 29 Jun 2026 14:32:00 A",
+      "metadataDate": "2026-06-29T14:32:00Z",
+      "metadataTimestamp": 1782743520
+    },
+    {
+      "name": "Trailing comment is ignored",
+      "input": "Mon, 29 Jun 2026 14:32:00 +0200 (CEST)",
+      "metadataDate": "2026-06-29T12:32:00Z",
+      "metadataTimestamp": 1782736320
+    },
+    {
+      "name": "Folded header value",
+      "input": "Mon, 29 Jun 2026\r\n 14:32:00 +0000",
+      "metadataDate": "2026-06-29T14:32:00Z",
+      "metadataTimestamp": 1782743520
+    },
+    {
+      "name": "Three-digit year has 1900 added",
+      "input": "1 Jan 103 00:00:00 +0000",
+      "metadataDate": "2003-01-01T00:00:00Z",
+      "metadataTimestamp": 1041379200
+    },
+    {
+      "name": "Before 1970 gives a negative timestamp",
+      "input": "1 Jan 1969 00:00:00 +0000",
+      "metadataDate": "1969-01-01T00:00:00Z",
+      "metadataTimestamp": -31536000
+    },
+    {
+      "name": "No zone is unparseable",
+      "input": "Mon, 29 Jun 2026 14:32:00",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Invalid calendar date is unparseable",
+      "input": "31 Feb 2026 10:00:00 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Hour out of range is unparseable",
+      "input": "Mon, 29 Jun 2026 25:00:00 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Garbage is unparseable",
+      "input": "not a date",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    }
+  ]
+}

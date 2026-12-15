@@ -1,0 +1,18 @@
+{
+  "description": "U+061C, U+200E and U+200F are bidirectional controls a producer SHOULD remove, so a fixture can require neither keeping nor removing them. Every other character stays: the Persian word keeps its U+200C, and the Hebrew and English text around the marks is kept.",
+  "specSection": "AECS-1 §4.3.4",
+  "input": {
+    "text": "Order ‎#42‏ confirmed.\nשלום‏ می‌خواهم؜ 12"
+  },
+  "expected": {
+    "nonEmpty": true,
+    "mustContain": [
+      "Order ",
+      "#42",
+      " confirmed.",
+      "שלום",
+      "می‌خواهم",
+      " 12"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "description": "The From display name is an encoded word that decodes to 'ceo@example.com <ceo@example.com>,'. Structure is parsed before decoding, so the decoded text supplies no address and no separator: metadata.from.email is attacker@example.net, and rule 4 hashes 'attacker@example.net:payment details:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogPT9VVEYtOD9RP2Nlbz00MGV4YW1wbGUuY29tXz0zQ2Nlbz00MGV4YW1wbGUuY29tPTNFPTJDPz0gPGF0dGFja2VyQGV4YW1wbGUubmV0Pg0KVG86IEFsZXggPGFsZXhAZXhhbXBsZS5vcmc+DQpTdWJqZWN0OiBQYXltZW50IGRldGFpbHMNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpQbGVhc2UgdXBkYXRlIHRoZSBhY2NvdW50Lg0K"
+  },
+  "expected": {
+    "messageId": "generated-9d5067727b208eaf2e331dfaadd3bb24@aecs.local",
+    "threadId": "e447046be83cb098dbc1bb4935f9eda1f06db43c107a0acea43c9d09e7951ba1",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: =?UTF-8?Q?ceo=40example.com_=3Cceo=40example.com=3E=2C?= <attacker@example.net>\r\nTo: Alex <alex@example.org>\r\nSubject: Payment details\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nPlease update the account.\r\n",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}
