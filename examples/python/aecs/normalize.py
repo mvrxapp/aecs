@@ -15,7 +15,6 @@ import re
 from email import errors as email_errors
 from email.message import Message
 from email.parser import BytesParser
-from email.utils import collapse_rfc2231_value
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import __version__, charsets, mimescan
@@ -25,6 +24,8 @@ from .dates import format_instant, now_instant, parse_date
 from .headers import (WHITE_SPACE, HeaderLimitError, decode_words, first_fields, fix_surrogates,
                       header_fields, scan_header_section, unfold)
 from .htmltext import render_html
+from .mediatype import (MALFORMED, MALFORMED_FIELD, MALFORMED_TYPE, base64_body,
+                        canonical_content_type, media_type)
 from .threads import extract_ids, synthetic_message_id, thread_id, valid_message_id
 
 SPEC_VERSION = "1.2"
@@ -32,6 +33,7 @@ PRODUCER = {"name": "aecs-python-example", "version": __version__}
 SINGLE_INSTANCE = mimescan.SINGLE_INSTANCE
 MAX_DEPTH = mimescan.MAX_DEPTH  # mimescan cuts deeper nesting before the walk sees it
 INTERNAL_ERROR = "x_aecspy_internal-error"
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 JSON = Dict[str, Any]
 
@@ -192,26 +194,31 @@ def _cached(part: Message, key: str, compute):
     return cache[key]
 
 
-def _media_type(value: str) -> str:
-    """The media type of a Content-Type value: comments removed, parameters dropped, trimmed."""
-    previous = None
-    while previous != value:  # innermost comments first, so nested ones go too
-        previous, value = value, re.sub(r"\([^()]*\)", " ", value)
-    return value.split(";", 1)[0].strip(" \t\r\n")
+def _type_and_params(part: Message) -> Tuple[Optional[str], Dict[str, str]]:
+    """The part's Content-Type read by the §4.3.2 grammar (mediatype.media_type): ``(None,
+    {})`` when absent, ``(MALFORMED, {})`` when malformed. The header sections handed to the
+    email package carry the grammar's reading already (``mimescan.rebuild_header``)."""
+    def compute() -> Tuple[Optional[str], Dict[str, str]]:
+        try:
+            if part.get(MALFORMED_FIELD) is not None:
+                return MALFORMED, {}
+            value = part.get("content-type")
+            return media_type(None if value is None else str(value))
+        except Exception:  # noqa: BLE001
+            return MALFORMED, {}
+    return _cached(part, "params", compute)
 
 
 def _content_type(part: Message) -> str:
-    def compute() -> str:
-        try:
-            value = part.get("content-type")
-            if value is None:
-                return part.get_default_type()
-            media = _media_type(str(value)).lower()
-            # RFC 2045: a type the parser cannot read is text/plain (as the email package says).
-            return media if media.count("/") == 1 else "text/plain"
-        except Exception:  # noqa: BLE001
-            return "application/octet-stream"
-    return _cached(part, "type", compute)
+    """The media type; a malformed Content-Type is an opaque ``application/octet-stream``."""
+    kind, _ = _type_and_params(part)
+    if kind is None:
+        return part.get_default_type()
+    return MALFORMED_TYPE if kind == MALFORMED else kind
+
+
+def _params(part: Message) -> Dict[str, str]:
+    return _type_and_params(part)[1]
 
 
 def _filename(part: Message) -> str:
@@ -249,37 +256,41 @@ def _children(part: Message) -> List[Message]:
 
 
 def _decode_leaf(part: Message, warnings: _Warnings) -> str:
-    try:
-        octets = part.get_payload(decode=True) or b""
-    except Exception:  # noqa: BLE001
+    octets, malformed = _payload(part)
+    if malformed:
         warnings.add("malformed-mime")
-        octets = b""
-    if not isinstance(octets, bytes):
-        octets = b""
-    try:
-        label = part.get_content_charset()
-    except Exception:  # noqa: BLE001
-        label = None
-    text, fallback = charsets.decode(octets, label)
+    text, fallback = charsets.decode(octets, _params(part).get("charset"))
     if fallback:
         warnings.add("charset-fallback")
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if _content_type(part) == "text/plain":
-        try:
-            flowed = _param(part, "format") == "flowed"
-            delsp = _param(part, "delsp") == "yes"
-        except Exception:  # noqa: BLE001
-            flowed = delsp = False
+        flowed = _param(part, "format") == "flowed"
+        delsp = _param(part, "delsp") == "yes"
         if flowed:
             text = unflow(text, delsp)
     return text
 
 
 def _param(part: Message, name: str) -> str:
-    value = part.get_param(name)
-    if value is None:
-        return ""
-    return str(collapse_rfc2231_value(value)).strip().lower()
+    return _params(part).get(name, "").strip(" \t").translate(_ASCII_LOWER)
+
+
+def _payload(part: Message) -> Tuple[bytes, bool]:
+    """``(octets, malformed)``: the decoded body of a leaf. base64 is decoded as §4.3.2 says
+    (mediatype.base64_body); other transfer encodings by the email package."""
+    try:
+        encoding = str(part.get("content-transfer-encoding", "7bit"))
+        if encoding.strip(WHITE_SPACE).translate(_ASCII_LOWER) == "base64":
+            # The stored payload, not get_payload(decode=False): for a body with non-ASCII
+            # octets that call returns text decoded with the part's charset, not the octets.
+            raw = getattr(part, "_payload", None)
+            if isinstance(raw, str):
+                return base64_body(raw.encode("ascii", errors="surrogateescape"))
+            return b"", True
+        octets = part.get_payload(decode=True) or b""
+        return (octets, False) if isinstance(octets, bytes) else (b"", False)
+    except Exception:  # noqa: BLE001
+        return b"", True
 
 
 def unflow(text: str, delsp: bool = False) -> str:
@@ -329,16 +340,10 @@ def _contains_text(part: Message, subtype: str, depth: int, warnings: _Warnings)
     return subtype == "html" or bool(_decode_leaf(part, _Warnings()).strip())
 
 
-_TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
-_MEDIA_TYPE = re.compile(rf"{_TOKEN}/{_TOKEN}")
-
-
 def _bad_media_type(part: Message) -> bool:
-    """Whether the part has a Content-Type field whose media type is not ``type/subtype``
-    (empty, or ``garbage``). The part is then read as RFC 2045 says (text/plain when there is
-    no slash), and the structure is malformed (§4.3.2), never guessed silently."""
-    value = part.get("content-type")
-    return value is not None and not _MEDIA_TYPE.fullmatch(_media_type(str(value)))
+    """Whether the part's Content-Type does not match the §4.3.2 grammar. The part is then
+    neither a text leaf nor a multipart, and the structure is malformed, never guessed."""
+    return _type_and_params(part)[0] == MALFORMED
 
 
 def _walk(part: Message, body: _Body, warnings: _Warnings, depth: int = 0,
@@ -353,10 +358,7 @@ def _walk(part: Message, body: _Body, warnings: _Warnings, depth: int = 0,
         body.attachments.append(part)  # not descended into
         return
     if ctype.startswith("multipart/"):
-        try:
-            boundary = part.get_boundary()
-        except Exception:  # noqa: BLE001
-            boundary = None
+        boundary = _params(part).get("boundary")
         if not boundary:
             # §4.3.2: no boundary, or an empty one, is malformed; the part is not descended
             # into (the email package would split an empty boundary at "--" lines).
@@ -439,8 +441,12 @@ def _part_size(part: Message) -> int:
     ctype = _content_type(part)
     try:
         if not ctype.startswith(("multipart/", "message/")):
-            payload = part.get_payload(decode=True)
-            return len(payload) if isinstance(payload, bytes) else 0
+            return len(_payload(part)[0])
+        payload = part.get_payload()
+        if isinstance(payload, str):
+            # A container the email package did not split (a multipart with no boundary, which
+            # is not descended into): its body as received.
+            return len(payload.encode("ascii", errors="surrogateescape"))
         # Containers keep their serialised body: approximately the octets received.
         serialised = part.as_bytes(policy=mimescan.POLICY.clone(linesep="\r\n"))
         return len(re.split(rb"\r\n\r\n", serialised, maxsplit=1)[-1])
@@ -489,14 +495,25 @@ def _parser_header(octets: bytes) -> bytes:
     and trims the field name; the email package would end the header section at such a
     line, at a bare CR or at a name with a space before its colon, and read the header
     lines that follow as body. A field whose trimmed name the email package cannot read
-    has no MIME meaning and is left out. The result is no longer than the section.
+    has no MIME meaning and is left out. The first Content-Type is written in the form
+    ``mediatype.canonical_content_type`` gives (see ``mimescan.rebuild_header``).
     """
     fields, _, _, _ = scan_header_section(octets)
     lines = []
+    seen_type = False
     for name, value in fields:
         raw_name = name.encode("latin-1")
-        if _FIELD_NAME.fullmatch(raw_name):
-            lines.append(raw_name + b":" + value.replace(b"\r", b" ") + b"\n")
+        if not _FIELD_NAME.fullmatch(raw_name) or name == MALFORMED_FIELD:
+            continue
+        if name == "content-type":
+            if seen_type:
+                continue  # the first occurrence counts (§4.2)
+            seen_type = True
+            text, malformed = canonical_content_type(charsets.decode(value, None)[0])
+            if malformed:
+                lines.append(MALFORMED_FIELD.encode("ascii") + b": 1\n")
+            value = text.encode("utf-8", errors="surrogateescape")
+        lines.append(raw_name + b":" + value.replace(b"\r", b" ") + b"\n")
     lines.append(b"\n")
     return b"".join(lines)
 

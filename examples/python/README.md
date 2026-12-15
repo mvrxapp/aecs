@@ -8,15 +8,24 @@ where this package disagrees with it, the specification is right. It is checked 
 It claims the **Core producer** and **Content producer** profiles (§10.1, §10.2), and its
 driver answers every op in [DRIVER.md](../../specs/conformance/DRIVER.md). It uses the
 Python standard library only, with the `email` package for MIME (its `compat32` parser,
-which does not re-parse a header on every access). It is tested on Python 3.11, 3.12 and
-3.13. It is not packaged for PyPI.
+which does not re-parse a header on every access). CI runs its tests on Python 3.12; it is
+written for Python 3.11 and later. It is not packaged for PyPI.
 
 HTML does not use `html.parser`, whose raw text and comment handling changed between those
 versions. `aecs/htmltext.py` builds the element tree itself with the subset of the WHATWG
 tree construction algorithm that decides which element holds each piece of text (the same
-subset as `specs/conformance/verify.py`), in time linear in the input. Charset labels are
-looked up in the WHATWG Encoding Standard's label table only, never through
-`codecs.lookup`.
+subset as `specs/conformance/verify.py`), in time linear in the input. The first start tag
+named `frameset`, `select`, `svg`, `math`, `template` or `noscript` ends the readable content
+(§4.3.3): it and everything after it are hidden content, with `hidden-content`, so those
+constructs never reach `text` or `forAI`. The document mode comes from the DOCTYPE.
+
+Charset labels are looked up in the WHATWG Encoding Standard's label table only, never
+through `codecs.lookup`, and every encoding is decoded with its WHATWG decoder and index.
+The index data is the package's own compact copy, `aecs/whatwg_indexes.json`, generated
+from the WHATWG Encoding repository at the snapshot AECS-1 names by
+`tools/generate_indexes.py`, which records the source, commit and dates in it. Python's
+codecs decode only valid UTF-8 and UTF-16. The `Content-Type` grammar and `base64` bodies
+are read as §4.3.2 defines them (`aecs/mediatype.py`), not as the email package reads them.
 
 ## Use
 
@@ -60,7 +69,8 @@ The pieces are usable on their own: `thread_id`, `extract_ids`, `valid_message_i
 | `aecs/mimescan.py` | MIME part count, depth and part header limits, checked before the email package parses |
 | `aecs/content.py` | `clean`, `segments`, `forAI`, truncation and invisible characters |
 | `aecs/htmltext.py` | Text from HTML, with hidden content dropped |
-| `aecs/charsets.py` | Charset labels resolved as the WHATWG Encoding Standard does |
+| `aecs/charsets.py` | Charset labels and decoders, as the WHATWG Encoding Standard defines them |
+| `aecs/mediatype.py` | The `Content-Type` grammar and `base64` bodies |
 | `aecs/normalize.py` | Body selection, attachments, headers and the whole object |
 | `driver.py` | The conformance driver |
 
@@ -118,17 +128,16 @@ choices, not requirements.
   text before it, so both members of `Team: a@example.com, b@example.com;` are mailboxes. A
   display name is given only for an entry with a closed `<...>`; an unclosed `<` is ordinary
   text.
-- HTML ignores the self-closing flag on elements other than void and SVG or MathML ones, as
-  browsers do: content after `<script/>`, `<style/>`, `<title/>`, `<template/>` or `<head/>`
-  is dropped, and `<p style="display:none"/>` opens a hidden paragraph that holds what
+- HTML ignores the self-closing flag on elements other than void ones, as browsers do:
+  content after `<script/>`, `<style/>`, `<title/>` or `<head/>` is dropped, and `<p style="display:none"/>` opens a hidden paragraph that holds what
   follows until the paragraph ends. `<!-->` and `<!--->` are empty comments.
 - Blockquotes nested deeper than 32 levels get no further `> ` prefix, so the text stays
   proportional to the HTML.
 - HTML with more than 512 elements open at once is rendered up to that point, with
   `body-truncated`; `html` and `body` attributes after it still apply. If rendering fails,
   the text is empty and `hidden-content` is added, so nothing unchecked reaches `text`.
-- A `Content-Type` whose media type is not `type/subtype` adds `malformed-mime`; the part is
-  read as RFC 2045 says (`text/plain` when there is no slash).
+- A part whose `Content-Type` does not match the §4.3.2 grammar is listed as an attachment
+  with `contentType` `application/octet-stream`.
 
 ## Licence
 

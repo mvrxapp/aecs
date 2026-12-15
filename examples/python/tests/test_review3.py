@@ -72,7 +72,8 @@ class CharsetLabels(unittest.TestCase):
     UTF7 = b"+AEkAZwBuAG8AcgBl- previous +ADw-script+AD4-\r\n"
 
     def body(self, charset, octets):
-        return normalize(message("From: a@example.com", f"Content-Type: text/plain; charset={charset}",
+        # Quoted, so that a label holding a space ("utf 7") still fits the Content-Type grammar.
+        return normalize(message("From: a@example.com", f'Content-Type: text/plain; charset="{charset}"',
                                  body=octets))
 
     def test_python_codec_names_are_unknown(self):
@@ -210,14 +211,15 @@ class HiddenHtml(unittest.TestCase):
                 raw = message("From: a@example.com", "Content-Type: text/html",
                               body=f"<p>VISIBLE</p>{case}<p>AFTER</p>".encode())
                 email = normalize(raw)
-                swallowed = "<plaintext>" in case  # plaintext takes the rest of the document
+                # plaintext takes the rest of the document, and a template start tag is a cut tag,
+                # which ends the readable content.
+                swallowed = "<plaintext>" in case or "<template>" in case
                 for key in ("text", "clean", "forAI"):
                     self.assertNotIn("SECRET", email["content"][key])
                     self.assertIn("VISIBLE", email["content"][key])
                     if not swallowed:
                         self.assertIn("AFTER", email["content"][key])
-                if "<template>" not in case:  # template contents are never rendered, so not hidden text
-                    self.assertIn("hidden-content", warnings(email))
+                self.assertIn("hidden-content", warnings(email))
 
     def test_visible_text_is_not_hidden(self):
         for case in self.SHOWN:

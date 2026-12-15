@@ -27,6 +27,7 @@ from typing import Callable, List, Optional, Tuple
 
 from .charsets import decode as decode_charset
 from .headers import MAX_HEADER_BYTES, MAX_HEADER_FIELDS, fix_surrogates, unfold
+from .mediatype import MALFORMED_FIELD, canonical_content_type
 
 MAX_DEPTH = 32  # nested multipart and message/* containers
 MAX_PARTS = 512  # entities below the message: body parts, embedded messages, report blocks
@@ -86,17 +87,26 @@ def rebuild_header(fields: List[Tuple[str, bytes]]) -> Tuple[bytes, bool, Option
     """A header section rebuilt for the email package from §4.2 fields: one field a line,
     each value decoded as a header value (§4.2) and written back as UTF-8, a bare CR in it
     written as a space. A field whose name the email package cannot read has no MIME meaning
-    and is left out. Returns the section (ending with its empty line), whether a value
+    and is left out. The first Content-Type is written as ``canonical_content_type`` gives it
+    (a malformed one as an opaque type, marked by a ``MALFORMED_FIELD`` field) and any later
+    one is left out, so that the email package reads the §4.3.2 grammar's media type and
+    parameters. Returns the section (ending with its empty line), whether a value
     needed a charset fallback, and the first Content-Type value as written."""
     lines, fallback, content_type = [], False, None
     for name, value in fields:
         text, used = decode_charset(value, None)
         fallback = fallback or used
         raw_name = name.encode("latin-1")
-        if not _FIELD_NAME.fullmatch(raw_name):
+        if not _FIELD_NAME.fullmatch(raw_name) or name == MALFORMED_FIELD:
             continue
+        if name == "content-type":
+            if content_type is not None:
+                continue  # the first occurrence counts (§4.2); the rest are left out
+            text, malformed = canonical_content_type(text)
+            if malformed:
+                lines.append(MALFORMED_FIELD.encode("ascii") + b": 1\r\n")
         written = text.replace("\r", " ").encode("utf-8", errors="surrogateescape")
-        if name == "content-type" and content_type is None:
+        if name == "content-type":
             content_type = written
         lines.append(raw_name + b":" + written + b"\r\n")
     lines.append(b"\r\n")

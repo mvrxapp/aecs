@@ -1,13 +1,21 @@
 """Text rendering of an HTML body (AECS-1 §4.3.3).
 
 Which element each piece of text belongs to is decided as the WHATWG HTML parsing algorithm
-decides it, with scripting disabled. This module implements the parts of that algorithm that
-decide hiding, as specs/conformance/verify.py does: the tokenizer (tags, attributes, comments,
-character references, raw text and script data), the stack of open elements with the scope
+decides it, with scripting disabled, up to the first cut tag: the first start tag token named
+``frameset``, ``select``, ``svg``, ``math``, ``template`` or ``noscript`` ends the readable
+content, and that tag and everything after it are hidden content, so a cut always reports
+hidden content. A U+0000 in data-state text is dropped; elsewhere (raw text, RCDATA,
+plaintext, tag and attribute names and values) it becomes U+FFFD, and U+FFFD never counts
+toward hidden content.
+
+So this module never meets frameset, select, foreign content, template contents or noscript,
+and implements the rest of the algorithm that decides hiding, as specs/conformance/verify.py
+does: the tokenizer (tags, attributes, comments, DOCTYPE, character references, raw text and
+script data, U+0000), the document mode (quirks unless the DOCTYPE says otherwise; only a
+``<table>`` closing an open ``<p>`` depends on it), the stack of open elements with the scope
 rules for end tags, the start tags that close open elements, the head, html and body elements,
 the form element pointer, foster parenting around tables, the list of active formatting
-elements and the adoption agency algorithm. It does not model quirks mode, templates' separate
-contents, ``<select>``, foreign content (apart from self-closing tags) or frameset.
+elements and the adoption agency algorithm.
 
 Standard library only, and independent of ``html.parser``, whose raw-text and comment handling
 changed between Python 3.11 and 3.13. The named character references come from
@@ -37,7 +45,7 @@ MAX_OPEN_ELEMENTS = 512
 
 HIDING_DECLARATIONS = {("display", "none"), ("visibility", "hidden")}
 # Content that is never text: no warning when it is left out.
-EXCLUDED_ELEMENTS = {"head", "title", "style", "script", "template"}
+EXCLUDED_ELEMENTS = {"head", "title", "style", "script"}
 # Elements whose content a browser never renders: their text is hidden content.
 UNRENDERED_CONTENT = {"datalist", "noembed", "noframes", "rp", "iframe", "object", "canvas", "video",
                       "audio"}
@@ -48,6 +56,77 @@ _IMPORTANT = re.compile(r"![\t\n\f\r ]*important\Z", re.IGNORECASE | re.ASCII)
 _ZERO = re.compile(r"0(?:\.0+)?(?:[a-z]+|%)?")
 _ZERO_OPACITY = re.compile(r"0(?:\.0+)?%?")
 _HEX_DIGITS = set("0123456789ABCDEFabcdef")
+# The first start tag token with one of these names ends the readable content (§4.3.3).
+CUT_TAGS = {"frameset", "select", "svg", "math", "template", "noscript"}
+# The WHATWG "initial" insertion mode's quirks conditions for a DOCTYPE token, lowercased; ids
+# are compared ASCII case-insensitively. Limited-quirks mode behaves as no-quirks here.
+QUIRKS_PUBLIC_IDS = {"-//w3o//dtd w3 html strict 3.0//en//", "-/w3c/dtd html 4.0 transitional/en", "html"}
+QUIRKS_SYSTEM_ID = "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd"
+QUIRKS_PUBLIC_PREFIXES = (
+    "+//silmaril//dtd html pro v0r11 19970101//", "-//as//dtd html 3.0 aswedit + extensions//",
+    "-//advasoft ltd//dtd html 3.0 aswedit + extensions//", "-//ietf//dtd html 2.0 level 1//",
+    "-//ietf//dtd html 2.0 level 2//", "-//ietf//dtd html 2.0 strict level 1//",
+    "-//ietf//dtd html 2.0 strict level 2//", "-//ietf//dtd html 2.0 strict//",
+    "-//ietf//dtd html 2.0//", "-//ietf//dtd html 2.1e//", "-//ietf//dtd html 3.0//",
+    "-//ietf//dtd html 3.2 final//", "-//ietf//dtd html 3.2//", "-//ietf//dtd html 3//",
+    "-//ietf//dtd html level 0//", "-//ietf//dtd html level 1//", "-//ietf//dtd html level 2//",
+    "-//ietf//dtd html level 3//", "-//ietf//dtd html strict level 0//",
+    "-//ietf//dtd html strict level 1//", "-//ietf//dtd html strict level 2//",
+    "-//ietf//dtd html strict level 3//", "-//ietf//dtd html strict//", "-//ietf//dtd html//",
+    "-//metrius//dtd metrius presentational//",
+    "-//microsoft//dtd internet explorer 2.0 html strict//",
+    "-//microsoft//dtd internet explorer 2.0 html//",
+    "-//microsoft//dtd internet explorer 2.0 tables//",
+    "-//microsoft//dtd internet explorer 3.0 html strict//",
+    "-//microsoft//dtd internet explorer 3.0 html//",
+    "-//microsoft//dtd internet explorer 3.0 tables//", "-//netscape comm. corp.//dtd html//",
+    "-//netscape comm. corp.//dtd strict html//", "-//o'reilly and associates//dtd html 2.0//",
+    "-//o'reilly and associates//dtd html extended 1.0//",
+    "-//o'reilly and associates//dtd html extended relaxed 1.0//",
+    "-//sq//dtd html 2.0 hotmetal + extensions//",
+    "-//softquad software//dtd hotmetal pro 6.0::19990601::extensions to html 4.0//",
+    "-//softquad//dtd hotmetal pro 4.0::19971010::extensions to html 4.0//",
+    "-//spyglass//dtd html 2.0 extended//", "-//sun microsystems corp.//dtd hotjava html//",
+    "-//sun microsystems corp.//dtd hotjava strict html//", "-//w3c//dtd html 3 1995-03-24//",
+    "-//w3c//dtd html 3.2 draft//", "-//w3c//dtd html 3.2 final//", "-//w3c//dtd html 3.2//",
+    "-//w3c//dtd html 3.2s draft//", "-//w3c//dtd html 4.0 frameset//",
+    "-//w3c//dtd html 4.0 transitional//", "-//w3c//dtd html experimental 19960712//",
+    "-//w3c//dtd html experimental 970421//", "-//w3c//dtd w3 html//",
+    "-//w3o//dtd w3 html 3.0//", "-//webtechs//dtd mozilla html 2.0//",
+    "-//webtechs//dtd mozilla html//",
+)
+QUIRKS_PUBLIC_PREFIXES_NO_SYSTEM = ("-//w3c//dtd html 4.01 frameset//", "-//w3c//dtd html 4.01 transitional//")
+# The DOCTYPE forms whose name and identifiers are read (§4.3.3); any other DOCTYPE gives
+# quirks mode. ASCII whitespace separates the parts and the keywords are ASCII
+# case-insensitive. An identifier is in double or single quotes and holds no U+0000.
+_QUOTED = "(\"[^\"\x00]*\"|'[^'\x00]*')"
+DOCTYPE_FORM = re.compile(
+    "<!doctype[\t\n\f ]+([^\t\n\f >\x00]+)"
+    f"(?:[\t\n\f ]+(?:public[\t\n\f ]+{_QUOTED}(?:[\t\n\f ]+{_QUOTED})?|system[\t\n\f ]+{_QUOTED}))?"
+    "[\t\n\f ]*>", re.IGNORECASE | re.ASCII)
+
+
+def doctype_is_quirks(raw: str) -> bool:
+    """True when the DOCTYPE (raw markup, ``<!`` to ``>``) puts the document in quirks mode."""
+    match = DOCTYPE_FORM.fullmatch(raw)
+    if not match:
+        return True
+    name, public, system_after_public, system_only = match.groups()
+    if name.translate(_ASCII_LOWER) != "html":
+        return True
+    public = None if public is None else public[1:-1].translate(_ASCII_LOWER)
+    system = system_after_public or system_only
+    system = None if system is None else system[1:-1].translate(_ASCII_LOWER)
+    if system == QUIRKS_SYSTEM_ID:
+        return True
+    if public is not None:
+        if public in QUIRKS_PUBLIC_IDS or public.startswith(QUIRKS_PUBLIC_PREFIXES):
+            return True
+        if system is None and public.startswith(QUIRKS_PUBLIC_PREFIXES_NO_SYSTEM):
+            return True
+    return False
+
+
 # Unicode White_Space (§5): hidden content counts only when it holds another character.
 _WHITE_SPACE = ("\t\n\v\f\r \u0085        "
                 "         　")
@@ -224,7 +303,7 @@ def _read_tag(s: str, i: int):
         k += 1
     if k >= n:
         return None
-    name = s[j:k].translate(_ASCII_LOWER)
+    name = s[j:k].translate(_ASCII_LOWER).replace("\0", "\ufffd")
     attrs: Dict[str, str] = {}
     self_closing = False
     while True:
@@ -240,7 +319,7 @@ def _read_tag(s: str, i: int):
         k += 1  # an attribute name may start with "="
         while k < n and s[k] not in _ATTR_NAME_END:
             k += 1
-        attr = s[start:k].translate(_ASCII_LOWER)
+        attr = s[start:k].translate(_ASCII_LOWER).replace("\0", "\ufffd")
         while k < n and s[k] in HTML_WS:
             k += 1
         value = ""
@@ -260,7 +339,7 @@ def _read_tag(s: str, i: int):
                 while k < n and s[k] not in _UNQUOTED_END:
                     k += 1
                 value = s[start:k]
-            value = decode_references(value, True)
+            value = decode_references(value.replace("\0", "\ufffd"), True)
         if attr not in attrs:
             attrs[attr] = value
         if k >= n:
@@ -357,6 +436,8 @@ SCOPE = {"applet", "caption", "html", "table", "td", "th", "marquee", "object", 
 BUTTON_SCOPE = SCOPE | {"button"}
 LIST_ITEM_SCOPE = SCOPE | {"ol", "ul"}
 TABLE_SCOPE = {"html", "table", "template"}
+# Elements that "generate implied end tags" closes.
+IMPLIED_END = {"dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc"}
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 CLOSES_P = {"address", "article", "aside", "blockquote", "center", "details", "dialog", "dir",
             "div", "dl", "fieldset", "figcaption", "figure", "footer", "header", "hgroup", "main",
@@ -452,6 +533,8 @@ class TreeBuilder:
         self.head: Optional[Node] = None
         self.body: Optional[Node] = None
         self.form: Optional[Node] = None  # the form element pointer
+        self.initial = True  # the "initial" insertion mode: no token yet but whitespace or comments
+        self.quirks = True  # quirks mode unless a DOCTYPE in the initial mode says otherwise
         self.formatting: List[object] = []  # active formatting elements: Node, or ("marker", Node)
 
     # --- the stack, with positions kept current --------------------------------------
@@ -660,10 +743,6 @@ class TreeBuilder:
             return table.parent, table
         return self.current(), None
 
-    def head_noscript(self) -> bool:
-        """A noscript element open in the head (scripting is disabled)."""
-        return self.body is None and self.current().tag == "noscript"
-
     def start_body(self) -> None:
         if self.body is None:
             if self.head is not None and self.head.index >= 0:
@@ -688,7 +767,7 @@ class TreeBuilder:
         before = None
         if node is None:
             whitespace = data.strip(HTML_WS) == ""
-            if self.head_noscript() or (self.current().tag == "colgroup" and self.in_table_mode()):
+            if self.current().tag == "colgroup" and self.in_table_mode():
                 if whitespace and self.body is None:
                     return
                 if not whitespace:
@@ -709,7 +788,13 @@ class TreeBuilder:
                 node = self.current()
         _add_child(node, Text(node, data), before)
 
-    def start(self, tag: str, attrs: Dict[str, str], self_closing: bool) -> Optional[Node]:
+    def doctype(self, raw: str) -> None:
+        """A DOCTYPE token: in the initial insertion mode it sets the document mode."""
+        if self.initial:
+            self.quirks = doctype_is_quirks(raw)
+        self.initial = False
+
+    def start(self, tag: str, attrs: Dict[str, str]) -> Optional[Node]:
         """Process a start tag. Returns the element whose content follows (for raw text), or
         None when the tag was ignored or is void."""
         if tag == "image":
@@ -723,16 +808,12 @@ class TreeBuilder:
             return None
         if self.current().tag == "colgroup" and self.in_table_mode() and tag not in ("col", "template", "html"):
             self.pop()  # anything else closes the column group
-        if self.head_noscript():
-            if tag in ("head", "noscript"):
-                return None
-            self.pop()  # any other start tag closes it
         if tag == "head":
             if self.head is None and self.body is None:
                 self.head = self.insert("head", attrs, True)
             return None
         if self.body is None and self.current().tag in ("html", "head"):
-            if tag in HEAD_ELEMENTS or tag == "noscript":
+            if tag in HEAD_ELEMENTS:
                 # Before the body these go into the head, implied when there was no <head>.
                 if self.head is None:
                     self.head = Node("head", {}, self.html)
@@ -744,7 +825,6 @@ class TreeBuilder:
                 self._push(node)
                 return node
             self.start_body()
-        foreign = self.is_open("svg") or self.is_open("math")
         if tag in TABLE_CHILDREN:
             if not self.in_scope({"table"}, TABLE_SCOPE):
                 return None
@@ -773,15 +853,14 @@ class TreeBuilder:
             self.pop_until({"table"})
             table_mode = self.in_table_mode()
         if tag == "form":
-            templated = self.is_open("template")
-            if self.form is not None and not templated:
+            if self.form is not None:
                 return None
             if table_mode:
-                if templated:
-                    return None
                 self.form = self.insert(tag, attrs, False)
                 return None
         if tag in CLOSES_P and self.in_scope({"p"}, BUTTON_SCOPE):
+            self.pop_until({"p"})
+        if tag == "table" and not table_mode and not self.quirks and self.in_scope({"p"}, BUTTON_SCOPE):
             self.pop_until({"p"})
         if tag in HEADINGS and self.current().tag in HEADINGS:
             self.pop()
@@ -814,13 +893,13 @@ class TreeBuilder:
             self.adoption_agency("nobr")
             self.reconstruct()
         foster = self.current().tag in TABLE_CONTEXT and table_mode and tag not in TABLE_KEEPS
-        void = tag in VOID_ELEMENTS or (self_closing and (foreign or tag in ("svg", "math")))
+        void = tag in VOID_ELEMENTS
         node = self.insert(tag, attrs, not void, foster)
         if tag in FORMATTING:
             self.push_formatting(node)
         if tag in MARKER_ELEMENTS:
             self.formatting.append(("marker", node))
-        if tag == "form" and not self.is_open("template"):
+        if tag == "form":
             self.form = node
         return None if void else node
 
@@ -832,15 +911,7 @@ class TreeBuilder:
 
     def end(self, tag: str) -> None:
         if tag == "template":
-            if self.is_open("template"):
-                self.pop_until({"template"})
-                self.clear_to_marker()
-            return
-        if self.head_noscript():
-            if tag in ("noscript", "br"):
-                self.pop()
-            if tag != "br":
-                return
+            return  # no template element is ever open: its start tag is a cut tag
         if self.body is None:
             if tag == "head" and self.head is not None and self.head.index >= 0:
                 self.pop_until({"head"})
@@ -853,10 +924,13 @@ class TreeBuilder:
             if not self.adoption_agency(tag):
                 self.any_other_end(tag)
             return
-        if tag == "form" and not self.is_open("template"):
-            # The form element is removed from the stack; elements opened inside it stay open.
+        if tag == "form":
+            # Implied end tags are generated, then the form element is removed from the stack;
+            # other elements opened inside it stay open.
             node, self.form = self.form, None
-            if node is not None and node.index >= 0 and self.in_scope({"form"}, SCOPE):
+            if node is not None and self.in_scope_node(node, SCOPE):
+                while self.current().tag in IMPLIED_END:
+                    self.pop()
                 self._remove(node)
             return
         if tag == "p":
@@ -880,8 +954,10 @@ class TreeBuilder:
             self.any_other_end(tag)
 
 
-def parse_html(markup: str) -> Tuple[TreeBuilder, bool]:
-    """The document tree of ``markup``, and whether the open-element limit cut it short."""
+def parse_html(markup: str) -> Tuple[TreeBuilder, bool, str]:
+    """``(tree, truncated, cut)``: the document tree of ``markup``, whether the open-element
+    limit cut it short, and the markup from the first cut tag to the end, or ``""`` when there
+    is none (§4.3.3)."""
     s = markup.replace("\r\n", "\n").replace("\r", "\n")
     tree = TreeBuilder()
     state = {"truncated": False}
@@ -895,13 +971,22 @@ def parse_html(markup: str) -> Tuple[TreeBuilder, bool]:
         except _Limit:
             state["truncated"] = True
 
+    def data(raw: str) -> None:
+        """Text read in the data state. A character other than whitespace ends the initial
+        insertion mode (a reference can give whitespace, and U+0000 is not whitespace).
+        U+0000 in the data state is dropped by tree construction in every insertion mode."""
+        decoded = decode_references(raw, False)
+        if decoded.strip(_ASCII_WS):
+            tree.initial = False
+        text(decoded.replace("\0", ""))
+
     while i < n:
         lt = s.find("<", i)
         if lt < 0:
-            text(decode_references(s[i:], False))
+            data(s[i:])
             break
         if lt > i:
-            text(decode_references(s[i:lt], False))
+            data(s[i:lt])
         i = lt
         nxt = s[i + 1:i + 2]
         after = s[i + 2:i + 3]
@@ -913,18 +998,26 @@ def parse_html(markup: str) -> Tuple[TreeBuilder, bool]:
             else:
                 i = _comment_end(s, i)
         elif nxt in ("!", "?") or (nxt == "/" and after not in ALPHA and after not in ("", ">")):
-            close = s.find(">", i + 2)  # a bogus comment
-            i = n if close < 0 else close + 1
+            # A DOCTYPE or a bogus comment; either ends at the next ">".
+            close = s.find(">", i + 2)
+            end = n if close < 0 else close + 1
+            if s[i + 2:i + 9].translate(_ASCII_LOWER) == "doctype":
+                tree.doctype(s[i:end])
+            i = end
         elif nxt == "/" and after == ">":
             i += 3
         elif nxt == "/" and after == "":
+            tree.initial = False
             text("</")
             i = n
         elif nxt in ALPHA or (nxt == "/" and after in ALPHA):
             tag = _read_tag(s, i)
             if tag is None:
                 break
-            i, name, attrs, self_closing = tag
+            tree.initial = False
+            i, name, attrs, _ = tag
+            if nxt != "/" and name in CUT_TAGS:
+                return tree, state["truncated"], s[lt:]
             node = None
             if state["truncated"]:
                 # Past the limit nothing more is rendered, but <html> and <body> attributes
@@ -940,18 +1033,19 @@ def parse_html(markup: str) -> Tuple[TreeBuilder, bool]:
                     if nxt == "/":
                         tree.end(name)
                         continue
-                    node = tree.start(name, attrs, self_closing)
+                    node = tree.start(name, attrs)
                 except _Limit:
                     state["truncated"] = True
                     continue
                 if node is None:
                     continue
             if name == "plaintext":
-                text(s[i:], node)
+                text(s[i:].replace("\0", "\ufffd"), node)
                 break
             if name in RAWTEXT_ELEMENTS or name in RCDATA_ELEMENTS or name == "script":
                 stop = _script_end(s, i) if name == "script" else _raw_text_end(s, i, name)
-                content = s[i:stop]
+                # U+0000 in RCDATA, RAWTEXT and script data is U+FFFD.
+                content = s[i:stop].replace("\0", "\ufffd")
                 text(decode_references(content, False) if name in RCDATA_ELEMENTS else content, node)
                 end = _read_tag(s, stop) if stop < n else None
                 if end is None:
@@ -960,9 +1054,10 @@ def parse_html(markup: str) -> Tuple[TreeBuilder, bool]:
                 if node is not None and not state["truncated"] and tree.current() is node:
                     tree.pop()
         else:
+            tree.initial = False
             text("<")
             i += 1
-    return tree, state["truncated"]
+    return tree, state["truncated"], ""
 
 
 # --- rendering ---------------------------------------------------------------------------
@@ -1106,7 +1201,7 @@ def _render(root: Node) -> Tuple[str, bool]:
             if excluded:
                 continue
             if hidden:
-                hidden_found = hidden_found or bool(item.data.strip(_WHITE_SPACE))
+                hidden_found = hidden_found or _counts_as_hidden(item.data)
             else:
                 renderer.data(item.data)
             continue
@@ -1131,6 +1226,12 @@ def _render(root: Node) -> Tuple[str, bool]:
     return renderer.finish(), hidden_found
 
 
+def _counts_as_hidden(data: str) -> bool:
+    """Hidden content counts when it holds a character other than White_Space and U+FFFD
+    (the tokenizer's stand-in for U+0000)."""
+    return bool(data.replace("\ufffd", "").strip(_WHITE_SPACE))
+
+
 def _tidy(lines: List[str]) -> str:
     out: List[str] = []
     for line in lines:
@@ -1148,9 +1249,9 @@ def render_html(markup: str) -> Rendering:
     the result says so and counts as hidden content, so that no unchecked text, hidden text
     included, reaches the object."""
     try:
-        tree, truncated = parse_html(markup)
+        tree, truncated, cut = parse_html(markup)
         text, hidden = _render(tree.root)
-        return Rendering(text, hidden, truncated)
+        return Rendering(text, hidden or _counts_as_hidden(cut), truncated)
     except Exception:  # noqa: BLE001 - never a best-effort strip that could show hidden text
         return Rendering("", True, False, True)
 

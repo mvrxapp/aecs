@@ -36,7 +36,10 @@ def handle(request):
     op = request.get("op")
     if op == "threadId":
         date, _ = parse_date(_text(request.get("date")))
-        references = [ref for ref in request.get("references") or [] if isinstance(ref, str)]
+        # Each element is one whole References header value (DRIVER.md): extract its IDs
+        # as §5.2 does and concatenate them in element order.
+        references = [found for element in request.get("references") or []
+                      if isinstance(element, str) for found in extract_ids(element)]
         tid, source = thread_id(_text(request.get("messageId")), _text(request.get("inReplyTo")),
                                 references, _text(request.get("from")),
                                 _text(request.get("subject")), date)
