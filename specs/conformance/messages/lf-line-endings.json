@@ -1,0 +1,14 @@
+{
+  "description": "Every line ends with a bare LF. Header lines end at CRLF or bare LF, so the fields parse normally; rawFull keeps the LF line endings unchanged.",
+  "specSection": "AECS-1 §4.2, §4.3, §5.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+ClRvOiBBbGV4IDxhbGV4QGV4YW1wbGUub3JnPgpTdWJqZWN0OiBSZTogUGxhbnMKRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMApNZXNzYWdlLUlEOiA8bGYyQGV4YW1wbGUuY29tPgpJbi1SZXBseS1UbzogPGxmMUBleGFtcGxlLmNvbT4KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PVVURi04CgpXb3JrcyBmb3IgbWUuCg=="
+  },
+  "expected": {
+    "messageId": "lf2@example.com",
+    "threadId": "lf1@example.com",
+    "threadIdSource": "in-reply-to",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\nTo: Alex <alex@example.org>\nSubject: Re: Plans\nDate: Mon, 29 Jun 2026 09:15:00 +0800\nMessage-ID: <lf2@example.com>\nIn-Reply-To: <lf1@example.com>\nContent-Type: text/plain; charset=UTF-8\n\nWorks for me.\n"
+  }
+}

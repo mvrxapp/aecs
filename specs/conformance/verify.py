@@ -3,34 +3,62 @@
 Checker for the AECS-1 conformance fixtures in specs/conformance/.
 
 This is not an implementation of AECS-1. It is an independent, minimal reading of
-AECS-1 §5 (threading), §6 (timestamps) and §4.1.1 (synthetic Message-IDs), used only to
-confirm that the fixtures' "expected" values agree with the specification. It also checks the
-content-preservation fixtures (specs/conformance/content/*.json) against the line rules
-in AECS-1 §4.3.1: every line a fixture requires to be kept must be one the spec forbids
-removing, and every line it requires to be removed must be one the spec allows removing. Run it whenever a
-fixture is added or changed:
+AECS-1 §4.1.1 (synthetic Message-IDs), §4.2 (header parsing), §4.3 (rawFull), §5
+(threading) and §6 (timestamps), used only to confirm that the fixtures' "expected" values
+agree with the specification. It also checks the content-preservation fixtures
+(specs/conformance/content/*.json) against the line rules in AECS-1 §4.3.1: every line a
+fixture requires to be kept must be one the spec forbids removing, and every line it
+requires to be removed must be one the spec allows removing. For whole messages it computes
+only the warnings it can determine from the header section and the top-level body part;
+a fixture may expect only warnings this checker also finds. Run it whenever a fixture is
+added or changed:
 
     python3 specs/conformance/verify.py
+
+Standard library only.
 """
 
 import base64
+import binascii
+import datetime
 import glob
 import hashlib
 import json
 import os
 import re
 import sys
-from datetime import datetime, timedelta, timezone
-from typing import Optional
 import unicodedata
+from typing import Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# --- Character classes ------------------------------------------------------------------
+
+# Unicode White_Space property (AECS-1 §5). Python's str.isspace() and re's \s differ from
+# it (they include U+001C to U+001F), so the set is spelled out.
+WHITE_SPACE = (
+    "\u0009\u000a\u000b\u000c\u000d \u0085  "
+    "           "
+    "    　"
+)
+WS_CLASS = "".join(re.escape(ch) for ch in WHITE_SPACE)
+
+
+def strip_ws(value: str) -> str:
+    return value.strip(WHITE_SPACE)
+
+
+def has_ws_or_control(value: str) -> bool:
+    return any(ch in WHITE_SPACE or unicodedata.category(ch) == "Cc" for ch in value)
+
+
+# --- AECS-1 §5.1 validity and §5.3 threading ----------------------------------------------
 
 def strip_id(raw: str) -> str:
-    value = raw.strip()
-    if value.startswith("<") and value.endswith(">"):
-        value = value[1:-1].strip()
+    """Surrounding whitespace, then exactly one enclosing pair of angle brackets."""
+    value = strip_ws(raw)
+    if len(value) >= 2 and value.startswith("<") and value.endswith(">"):
+        value = value[1:-1]
     return value
 
 
@@ -38,12 +66,21 @@ def valid_message_id(raw) -> Optional[str]:
     if not raw:
         return None
     value = strip_id(raw)
-    if value.count("@") != 1:
+    if not value or has_ws_or_control(value) or value.count("@") != 1:
         return None
     left, right = value.split("@", 1)
     if not left or not right:
         return None
     return value
+
+
+def fallback_hash(from_email, subject, date) -> str:
+    """AECS-1 §5.5. Python's str.lower() is the full default mapping, final sigma included."""
+    from_part = unicodedata.normalize("NFC", (from_email or "").lower())
+    subject_part = unicodedata.normalize("NFC", strip_ws(subject or "").lower())
+    date_part = unicodedata.normalize("NFC", metadata_date(date) or "")
+    basis = f"{from_part}:{subject_part}:{date_part}"
+    return hashlib.sha256(basis.encode("utf-8")).hexdigest()
 
 
 def thread_id_and_source(msg: dict):
@@ -58,11 +95,7 @@ def thread_id_and_source(msg: dict):
     value = valid_message_id(msg["messageId"])
     if value:
         return value, "message-id"
-    subject = unicodedata.normalize("NFC", (msg["subject"] or "").strip().lower())
-    from_email = unicodedata.normalize("NFC", (msg["from"] or "").lower())
-    date = unicodedata.normalize("NFC", metadata_date(msg["date"]) or "")
-    basis = f"{from_email}:{subject}:{date}"
-    return hashlib.sha256(basis.encode("utf-8")).hexdigest(), "fallback"
+    return fallback_hash(msg["from"], msg["subject"], msg["date"]), "fallback"
 
 
 def thread_id(msg: dict) -> str:
@@ -72,6 +105,7 @@ def thread_id(msg: dict) -> str:
 # --- AECS-1 §5.2 Message-ID extraction ----------------------------------------------
 
 def remove_comments(value: str) -> str:
+    """Remove RFC 5322 comments. An unclosed comment runs to the end of the value."""
     out, depth, escaped = [], 0, False
     for ch in value:
         if escaped:
@@ -96,17 +130,22 @@ def remove_comments(value: str) -> str:
 
 
 def unfold(value: str) -> str:
+    """Remove each CRLF or bare LF that comes before a space or tab (§4.2, §5.2)."""
     return re.sub(r"\r?\n(?=[ \t])", "", value)
+
+
+BRACKETED = re.compile(f"<([^<>{WS_CLASS}]+)>")
+SEPARATORS = re.compile(f"[{WS_CLASS},]+")
 
 
 def extract_ids(value) -> list:
     if not value:
         return []
     text = remove_comments(unfold(value))
-    found = re.findall(r"<([^<>\s]+)>", text)
+    found = BRACKETED.findall(text)
     if found:
         return found
-    return [piece for piece in re.split(r"[\s,]+", text) if piece]
+    return [piece for piece in SEPARATORS.split(text) if piece and "<" not in piece and ">" not in piece]
 
 
 # --- AECS-1 §6.1 Date parsing ---------------------------------------------------------
@@ -114,23 +153,55 @@ def extract_ids(value) -> list:
 MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
 ZONES = {"ut": 0, "gmt": 0, "z": 0, "est": -300, "edt": -240, "cst": -360, "cdt": -300,
          "mst": -420, "mdt": -360, "pst": -480, "pdt": -420}
+# [0-9] and [A-Za-z], never \d or \w: digits and zone letters are ASCII (§6.1).
 RFC5322 = re.compile(
-    r"^(?:[A-Za-z]+\s*,\s*)?(\d{1,2})\s+([A-Za-z]{3})\s+(\d{2,4})\s+"
-    r"(\d{1,2})\s*:\s*(\d{1,2})(?:\s*:\s*(\d{1,2}))?\s*([+-]\d{4}|[A-Za-z]+)$"
+    r"^(?:[A-Za-z]+ ?, ?)?([0-9]{1,2}) ([A-Za-z]{3}) ([0-9]{2,4}) "
+    r"([0-9]{2}) ?: ?([0-9]{2})(?: ?: ?([0-9]{2}))? ?([+-][0-9]{4}|[A-Za-z]+)$"
 )
-ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$")
+ISO = re.compile(
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?"
+    r"(Z|[+-][0-9]{2}:[0-9]{2})$"
+)
+EPOCH_ORDINAL = datetime.date(1970, 1, 1).toordinal()
+MIN_INSTANT = -62135596800   # 0001-01-01T00:00:00Z
+MAX_INSTANT = 253402300799   # 9999-12-31T23:59:59Z
 
 
-def parse_date(value) -> Optional[datetime]:
+def numeric_zone(sign: str, hours: str, minutes: str) -> Optional[int]:
+    h, m = int(hours), int(minutes)
+    if h > 23 or m > 59:
+        return None
+    return (-1 if sign == "-" else 1) * (h * 60 + m)
+
+
+def to_epoch(y, mon, d, h, mi, s, offset) -> Optional[int]:
+    """Epoch seconds of a local time and zone offset in minutes, or None when out of range."""
+    if s == 60:
+        s = 59
+    if h > 23 or mi > 59 or s > 59:
+        return None
+    try:
+        days = datetime.date(y, mon, d).toordinal() - EPOCH_ORDINAL
+    except ValueError:
+        return None
+    epoch = days * 86400 + h * 3600 + mi * 60 + s - offset * 60
+    if epoch < MIN_INSTANT or epoch > MAX_INSTANT:
+        return None
+    return epoch
+
+
+def parse_date(value) -> Optional[int]:
+    """Epoch seconds, or None when the value is unparseable. A fraction is dropped (floor)."""
     if not value:
         return None
-    text = " ".join(remove_comments(unfold(value)).split())
-    if ISO.match(text):
-        try:
-            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-            return parsed.astimezone(timezone.utc).replace(microsecond=0)
-        except ValueError:
+    text = re.sub(r"[ \t]+", " ", remove_comments(unfold(value))).strip(" \t")
+    match = ISO.match(text)
+    if match:
+        y, mon, d, h, mi, s, zone = match.groups()
+        offset = 0 if zone == "Z" else numeric_zone(zone[0], zone[1:3], zone[4:6])
+        if offset is None:
             return None
+        return to_epoch(int(y), int(mon), int(d), int(h), int(mi), int(s), offset)
     match = RFC5322.match(text)
     if not match:
         return None
@@ -143,34 +214,265 @@ def parse_date(value) -> Optional[datetime]:
         y += 2000 if y < 50 else 1900
     elif len(year) == 3:
         y += 1900
-    sec = int(second) if second is not None else 0
-    if sec == 60:
-        sec = 59
     if zone[0] in "+-":
-        minutes = int(zone[1:3]) * 60 + int(zone[3:5])
-        offset = -minutes if zone[0] == "-" else minutes
+        offset = numeric_zone(zone[0], zone[1:3], zone[3:5])
+        if offset is None:
+            return None
     else:
         offset = ZONES.get(zone.lower(), 0)
-    if y < 1 or y > 9999:
-        return None
-    try:
-        local = datetime(y, month, int(day), int(hour), int(minute), sec,
-                         tzinfo=timezone(timedelta(minutes=offset)))
-        return local.astimezone(timezone.utc)
-    except (ValueError, OverflowError):
-        return None
+    sec = int(second) if second is not None else 0
+    return to_epoch(y, month, int(day), int(hour), int(minute), sec, offset)
 
 
 def metadata_date(date):
-    parsed = parse_date(date)
-    return parsed.strftime("%Y-%m-%dT%H:%M:%SZ") if parsed else None
+    epoch = parse_date(date)
+    if epoch is None:
+        return None
+    when = datetime.datetime(1, 1, 1) + datetime.timedelta(seconds=epoch - MIN_INSTANT)
+    # Zero-padded by hand: strftime("%Y") gives "1", not "0001", on some platforms.
+    return (f"{when.year:04d}-{when.month:02d}-{when.day:02d}"
+            f"T{when.hour:02d}:{when.minute:02d}:{when.second:02d}Z")
 
 
 def metadata_timestamp(date):
-    parsed = parse_date(date)
-    if not parsed:
+    return parse_date(date)
+
+
+# --- AECS-1 §4.2 header parsing (whole-message fixtures) -------------------------------
+
+SINGLE_INSTANCE = {"from", "sender", "reply-to", "to", "cc", "bcc", "subject", "date", "message-id",
+                   "in-reply-to", "references", "mime-version", "content-type",
+                   "content-transfer-encoding", "content-disposition"}
+UTF8_LABELS = {"utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "x-unicode20utf8"}
+WINDOWS_1252_LABELS = {"ansi_x3.4-1968", "ascii", "cp1252", "cp819", "csisolatin1", "ibm819",
+                       "iso-8859-1", "iso-ir-100", "iso8859-1", "iso88591", "iso_8859-1",
+                       "iso_8859-1:1987", "l1", "latin1", "us-ascii", "windows-1252", "x-cp1252"}
+
+
+def decode_windows_1252(octets: bytes) -> str:
+    """WHATWG windows-1252: the five octets cp1252 leaves undefined map to C1 code points."""
+    out = []
+    for b in octets:
+        try:
+            out.append(bytes([b]).decode("cp1252"))
+        except UnicodeDecodeError:
+            out.append(chr(b))
+    return "".join(out)
+
+
+def decode_text(octets: bytes, label: Optional[str]):
+    """§4.3.2 charset rules for the labels this checker knows. Returns (text, fallback_used).
+    Any label it does not know is treated as unknown, which is enough for the fixtures."""
+    name = (label or "").strip(WHITE_SPACE).lower()
+    if name in WINDOWS_1252_LABELS:
+        return decode_windows_1252(octets), False
+    ignored_label = bool(name) and name not in UTF8_LABELS
+    try:
+        return octets.decode("utf-8"), ignored_label
+    except UnicodeDecodeError:
+        if name in UTF8_LABELS:
+            return octets.decode("utf-8", errors="replace"), True
+        return decode_windows_1252(octets), True
+
+
+def split_message(octets: bytes):
+    """Header fields [name, unfolded value octets] and the body. A line ends at CRLF or bare
+    LF; a bare CR is part of the value (§4.2)."""
+    fields, pos = [], 0
+    while pos < len(octets):
+        end = octets.find(b"\n", pos)
+        line = octets[pos:end] if end >= 0 else octets[pos:]
+        if end >= 0 and line.endswith(b"\r"):
+            line = line[:-1]
+        pos = end + 1 if end >= 0 else len(octets)
+        if line == b"":
+            return fields, octets[pos:]
+        if line[:1] in (b" ", b"\t") and fields:
+            fields[-1][1] += line
+        elif b":" in line:
+            name, value = line.split(b":", 1)
+            fields.append([name.strip(b" \t").decode("latin-1").lower(), value])
+    return fields, b""
+
+
+ENCODED_WORD = re.compile(r"=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=")
+
+
+def decode_encoded_word(match):
+    """RFC 2047 encoded word. Returns (text, fallback_used), or None to leave it literal."""
+    charset, encoding, payload = match.groups()
+    charset = charset.split("*", 1)[0]
+    try:
+        if encoding in "Bb":
+            octets = base64.b64decode(payload, validate=True)
+        else:
+            buffer = bytearray()
+            i = 0
+            while i < len(payload):
+                ch = payload[i]
+                if ch == "=":
+                    pair = payload[i + 1:i + 3]
+                    if len(pair) != 2:
+                        return None
+                    buffer.append(int(pair, 16))
+                    i += 3
+                    continue
+                buffer += b" " if ch == "_" else ch.encode("ascii")
+                i += 1
+            octets = bytes(buffer)
+    except (binascii.Error, ValueError, UnicodeEncodeError):
         return None
-    return int((parsed - datetime(1970, 1, 1, tzinfo=timezone.utc)).total_seconds())
+    return decode_text(octets, charset)
+
+
+def decode_unstructured(value: str):
+    """Decode encoded words in an unstructured field such as Subject. Returns (text, fallback).
+    Whitespace between two adjacent encoded words is dropped; an invalid word stays literal."""
+    out, pos, fallback, last_was_word = [], 0, False, False
+    for match in ENCODED_WORD.finditer(value):
+        between = value[pos:match.start()]
+        decoded = decode_encoded_word(match)
+        if decoded is None:
+            out.append(between + match.group(0))
+            last_was_word = False
+        else:
+            if not (last_was_word and strip_ws(between) == ""):
+                out.append(between)
+            out.append(decoded[0])
+            fallback = fallback or decoded[1]
+            last_was_word = True
+        pos = match.end()
+    out.append(value[pos:])
+    return "".join(out), fallback
+
+
+def first_mailbox(value: Optional[str]) -> Optional[str]:
+    """The addr-spec of the first mailbox in an address field. Structure is read before any
+    decoding, so text inside quoted strings and encoded words never supplies a delimiter."""
+    if value is None:
+        return None
+    text, quoted, escaped = [], False, False
+    for ch in value:
+        if escaped:
+            escaped = False
+            text.append(" ")
+        elif quoted:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                quoted = False
+            text.append(" ")
+        elif ch == '"':
+            quoted = True
+            text.append(" ")
+        else:
+            text.append(ch)
+    text = remove_comments("".join(text))
+    angle = re.search(r"<([^<>]*)>", text)
+    if angle:
+        return strip_ws(angle.group(1)) or None
+    if ":" in text:  # group syntax: the members follow the colon
+        text = text.split(":", 1)[1].split(";", 1)[0]
+    for piece in text.split(","):
+        piece = strip_ws(piece)
+        if "@" in piece:
+            return piece
+    return None
+
+
+def content_type(value: Optional[str]):
+    if not value:
+        return None, {}
+    parts = remove_comments(value).split(";")
+    params = {}
+    for part in parts[1:]:
+        if "=" in part:
+            key, val = part.split("=", 1)
+            params[strip_ws(key).lower()] = strip_ws(val).strip('"')
+    return strip_ws(parts[0]).lower(), params
+
+
+def read_message(octets: bytes):
+    """The header-derived inputs to §5 and the warnings this checker can determine."""
+    fields, body = split_message(octets)
+    headers, warnings = {}, set()
+    for name, raw in fields:
+        try:
+            value = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            value = decode_windows_1252(raw)
+            warnings.add("charset-fallback")
+        if name in headers:
+            if name in SINGLE_INSTANCE:
+                warnings.add("duplicate-header")
+            continue
+        headers[name] = value
+    subject = headers.get("subject")
+    if subject is not None:
+        subject, fallback = decode_unstructured(strip_ws(subject))
+        if fallback:
+            warnings.add("charset-fallback")
+    mime_type, params = content_type(headers.get("content-type"))
+    encoding = strip_ws(headers.get("content-transfer-encoding", "7bit")).lower()
+    if mime_type and mime_type.startswith("multipart/") and "boundary" in params:
+        close = b"--" + params["boundary"].encode("utf-8") + b"--"
+        if not re.search(rb"(^|\n)" + re.escape(close), body):
+            warnings.add("malformed-mime")
+    elif (mime_type is None or mime_type.startswith("text/")) and encoding in ("7bit", "8bit", "binary"):
+        if decode_text(body, params.get("charset"))[1]:
+            warnings.add("charset-fallback")
+    msg = {
+        "references": extract_ids(headers.get("references")),
+        "inReplyTo": headers.get("in-reply-to"),
+        "messageId": headers.get("message-id"),
+        "from": first_mailbox(headers.get("from")),
+        "subject": subject,
+        "date": headers.get("date"),
+    }
+    own_id = valid_message_id(headers.get("message-id"))
+    if own_id is None:
+        warnings.add("message-id-synthesized")
+    return msg, own_id, warnings
+
+
+def raw_full_encoding(octets: bytes) -> str:
+    """§4.3: a JSON string only for valid UTF-8 with no 0x00 octet."""
+    if b"\x00" in octets:
+        return "base64"
+    try:
+        octets.decode("utf-8")
+        return "utf8"
+    except UnicodeDecodeError:
+        return "base64"
+
+
+# Warnings the specification requires whenever this checker finds them. A fixture must list
+# each one that applies; any other warning it lists must be one this checker also finds.
+REQUIRED_WARNINGS = {"message-id-synthesized", "duplicate-header", "charset-fallback", "malformed-mime"}
+
+
+def check_message_fixture(fixture):
+    problems = []
+    inp, want = fixture["input"], fixture["expected"]
+    octets = base64.b64decode(inp["rawBase64"])
+    msg, own_id, warnings = read_message(octets)
+    encoding = raw_full_encoding(octets)
+    got = {"rawFullEncoding": encoding}
+    got["messageId"] = own_id or "generated-" + hashlib.sha256(octets).hexdigest()[:32] + "@aecs.local"
+    if "rawFull" in want:
+        got["rawFull"] = octets.decode("utf-8") if encoding == "utf8" else base64.b64encode(octets).decode("ascii")
+    got["threadId"], got["threadIdSource"] = thread_id_and_source(msg)
+    for key, value in want.items():
+        if key == "warningsInclude":
+            continue
+        if got.get(key) != value:
+            problems.append(f"{key}: got={got.get(key)!r} want={value!r}")
+    expected_warnings = set(want.get("warningsInclude", []))
+    for warning in sorted(expected_warnings - warnings):
+        problems.append(f"warningsInclude lists {warning!r}, which this checker does not find")
+    for warning in sorted((warnings & REQUIRED_WARNINGS) - expected_warnings):
+        problems.append(f"warningsInclude omits {warning!r}, which the specification requires here")
+    return problems
 
 
 # --- AECS-1 §4.3.1 line rules (content-preservation fixtures) ---------------------
@@ -260,6 +562,8 @@ def check_content_fixture(fixture):
     return problems
 
 
+# --- Fixture runners -----------------------------------------------------------------
+
 def report(label, problems):
     print(f"[{'FAIL' if problems else 'ok'}] {label}")
     for problem in problems:
@@ -288,7 +592,7 @@ def check_dates_fixture(fixture):
         got_date = metadata_date(case["input"])
         got_ts = metadata_timestamp(case["input"])
         if got_date != case["metadataDate"] or got_ts != case["metadataTimestamp"]:
-            problems.append(f"{case['input']!r}: got ({got_date!r}, {got_ts!r}) want "
+            problems.append(f"{case['name']}: {case['input']!r}: got ({got_date!r}, {got_ts!r}) want "
                             f"({case['metadataDate']!r}, {case['metadataTimestamp']!r})")
     return problems
 
@@ -318,63 +622,24 @@ def check_references_fixture(fixture):
     return problems
 
 
-def header_value(octets: bytes, name: str):
-    head = octets.split(b"\r\n\r\n", 1)[0].split(b"\n\n", 1)[0]
-    text = unfold(head.decode("latin-1"))
-    for line in re.split(r"\r?\n", text):
-        if line.lower().startswith(name.lower() + ":"):
-            return line.split(":", 1)[1].strip()
-    return None
-
-
-def check_message_fixture(fixture):
-    problems = []
-    inp, want = fixture["input"], fixture["expected"]
-    octets = base64.b64decode(inp["rawBase64"])
-    try:
-        octets.decode("utf-8")
-        encoding = "utf8"
-    except UnicodeDecodeError:
-        encoding = "base64"
-    got = {"rawFullEncoding": encoding}
-    own_id = valid_message_id(header_value(octets, "Message-ID"))
-    got["messageId"] = own_id or "generated-" + hashlib.sha256(octets).hexdigest()[:32] + "@aecs.local"
-    if "rawFull" in want:
-        got["rawFull"] = octets.decode("utf-8") if encoding == "utf8" else base64.b64encode(octets).decode("ascii")
-    msg = {
-        "references": extract_ids(header_value(octets, "References")),
-        "inReplyTo": header_value(octets, "In-Reply-To"),
-        "messageId": header_value(octets, "Message-ID"),
-        "from": (extract_ids(header_value(octets, "From")) or [None])[0],
-        "subject": header_value(octets, "Subject"),
-        "date": header_value(octets, "Date"),
-    }
-    got["threadId"], got["threadIdSource"] = thread_id_and_source(msg)
-    for key, value in want.items():
-        if key == "warningsInclude":
-            continue
-        if got.get(key) != value:
-            problems.append(f"{key}: got={got.get(key)!r} want={value!r}")
-    if "warningsInclude" in want and own_id is None and "message-id-synthesized" not in want["warningsInclude"]:
-        problems.append("synthetic messageId but expected warnings omit message-id-synthesized")
-    return problems
-
-
 def check_schema_fixtures(paths):
     try:
         import jsonschema
     except ImportError:
         print("[skip] schema/ instances (pip install jsonschema to check them)")
         return 0
-    schema = json.load(open(os.path.join(HERE, "..", "schema", "normalized-email.schema.json")))
+    with open(os.path.join(HERE, "..", "schema", "normalized-email.schema.json"), encoding="utf-8") as handle:
+        schema = json.load(handle)
     validator = jsonschema.Draft202012Validator(schema)
     failures = 0
     for path in paths:
-        fixture = json.load(open(path))
+        with open(path, encoding="utf-8") as handle:
+            fixture = json.load(handle)
         errors = list(validator.iter_errors(fixture["instance"]))
         ok = (not errors) == fixture["valid"]
         problems = [] if ok else [f"expected valid={fixture['valid']}, errors={[e.message for e in errors][:3]}"]
         failures += report(f"schema/{os.path.basename(path)}", problems)
+    print(f"{len(paths) - failures}/{len(paths)} schema/ fixtures verified\n")
     return failures
 
 
@@ -382,7 +647,8 @@ def run(directory, check):
     paths = sorted(glob.glob(os.path.join(HERE, directory, "*.json")))
     failures = 0
     for path in paths:
-        failures += report(f"{directory}/{os.path.basename(path)}", check(json.load(open(path))))
+        with open(path, encoding="utf-8") as handle:
+            failures += report(f"{directory}/{os.path.basename(path)}", check(json.load(handle)))
     print(f"{len(paths) - failures}/{len(paths)} {directory}/ fixtures verified\n")
     return len(paths), failures
 
@@ -405,6 +671,7 @@ def main() -> int:
     if total == 0:
         print("no fixtures found: run from anywhere, but keep this file inside specs/conformance/")
         return 1
+    print(f"{total - failures}/{total} fixture files verified")
     return 1 if failures else 0
 
 

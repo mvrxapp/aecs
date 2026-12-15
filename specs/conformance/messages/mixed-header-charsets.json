@@ -1,0 +1,18 @@
+{
+  "description": "The To field is windows-1252 and the Subject field is UTF-8. Each field is decoded on its own, so the subject is 'Café € booking', not windows-1252 mojibake. Rule 4 hashes 'sam@example.com:café € booking:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogUmVu6WUgPHJlbmVlQGV4YW1wbGUub3JnPg0KU3ViamVjdDogQ2Fmw6kg4oKsIGJvb2tpbmcNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpUYWJsZSBmb3IgdHdvLg0K"
+  },
+  "expected": {
+    "messageId": "generated-3ba4792387a4bd34416a45658a3b71cf@aecs.local",
+    "threadId": "1449f6c121cd1133d5846408254f9d06b757ef5f9c054499192d65dd575a77a1",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogUmVu6WUgPHJlbmVlQGV4YW1wbGUub3JnPg0KU3ViamVjdDogQ2Fmw6kg4oKsIGJvb2tpbmcNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpUYWJsZSBmb3IgdHdvLg0K",
+    "warningsInclude": [
+      "charset-fallback",
+      "message-id-synthesized"
+    ]
+  }
+}

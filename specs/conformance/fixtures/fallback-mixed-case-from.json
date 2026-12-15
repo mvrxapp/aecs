@@ -1,0 +1,17 @@
+{
+  "description": "Rule 4 with a mixed-case From address. from_email is lowercased with the same case mapping as the subject (a MUST from 1.2; a SHOULD in 1.1), so the hash input is 'bob.smith@example.com:hello:2026-06-29T10:00:00Z'. A pre-1.2 producer that hashed the address as written would have produced 87d6755db1780e9440f9f1e22af9885abb55449f67e15f47e1469a67d8966649; that value was never guaranteed, and a stored threadId is never rewritten.",
+  "specSection": "AECS-1 §5.5, §8.1",
+  "input": {
+    "messageId": null,
+    "inReplyTo": null,
+    "references": [],
+    "from": "Bob.Smith@Example.COM",
+    "subject": "Hello",
+    "date": "2026-06-29T10:00:00Z"
+  },
+  "expected": {
+    "threadId": "2e94e04de1680d293878182da1850d300a7fa39973b4906743c64236b44a660d",
+    "metadataDate": "2026-06-29T10:00:00Z",
+    "metadataTimestamp": 1782727200
+  }
+}

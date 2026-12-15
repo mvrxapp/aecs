@@ -52,6 +52,35 @@ Each file holds `cases`. A references case has `input` (raw `references`, `inRep
 `input.rawBase64` is the complete message, base64-encoded so the exact octets survive.
 `expected` lists `messageId`, `threadId`, `threadIdSource`, `rawFullEncoding`, `rawFull`
 where given, and `warningsInclude` (warnings `processing.warnings` MUST contain).
+`charset-fallback` from a body part and `malformed-mime` come from body decoding, so they
+are Content producer checks (AECS1-C1). Where a result depends on a limit the producer
+chooses (MIME depth, part size), a fixture asserts only what AECS-1 requires whatever the
+limit: the object is returned with identifiers from the header section.
+
+| File | Covers |
+|---|---|
+| [`utf8-reply.json`](./messages/utf8-reply.json) | `rawFull` as a string; `In-Reply-To` threading |
+| [`latin1-no-message-id.json`](./messages/latin1-no-message-id.json) | Non-UTF-8 octets: base64 `rawFull`, synthetic ID over octets, rule 4 |
+| [`empty-message.json`](./messages/empty-message.json) | Zero octets |
+| [`missing-headers.json`](./messages/missing-headers.json) | No From, Subject, Date or Message-ID |
+| [`duplicate-first-invalid.json`](./messages/duplicate-first-invalid.json) | Duplicate Message-ID: the first, invalid one counts |
+| [`duplicate-message-id.json`](./messages/duplicate-message-id.json) | Duplicate Message-ID: the first, valid one counts |
+| [`message-id-space.json`](./messages/message-id-space.json) | Whitespace inside a Message-ID makes it not valid |
+| [`message-id-two-at.json`](./messages/message-id-two-at.json) | Two `@` make a Message-ID not valid |
+| [`nul-bytes.json`](./messages/nul-bytes.json) | 0x00 in IDs (not valid) and body (`rawFull` base64) |
+| [`lf-line-endings.json`](./messages/lf-line-endings.json) | Bare LF line endings |
+| [`bare-cr-header.json`](./messages/bare-cr-header.json) | A bare CR is part of the value, never a line end |
+| [`latin1-header.json`](./messages/latin1-header.json) | Non-UTF-8 header decoded as `windows-1252` |
+| [`mixed-header-charsets.json`](./messages/mixed-header-charsets.json) | Each header field is decoded on its own |
+| [`encoded-from-rule4.json`](./messages/encoded-from-rule4.json) | Encoded display name and subject in rule 4 |
+| [`encoded-word-delimiters.json`](./messages/encoded-word-delimiters.json) | Decoded text never supplies an address or separator |
+| [`encoded-crlf-subject.json`](./messages/encoded-crlf-subject.json) | Header injection through an encoded CRLF |
+| [`invalid-encoded-word.json`](./messages/invalid-encoded-word.json) | An invalid encoded word stays literal |
+| [`from-no-mailbox.json`](./messages/from-no-mailbox.json) | A `From` with no mailbox gives `metadata.from` null |
+| [`charset-utf7.json`](./messages/charset-utf7.json) | UTF-7 is treated as no charset |
+| [`unterminated-boundary.json`](./messages/unterminated-boundary.json) | Missing closing delimiter: object returned, `malformed-mime` |
+| [`deep-multipart.json`](./messages/deep-multipart.json) | Multipart nested 1000 deep |
+| [`oversized-part.json`](./messages/oversized-part.json) | One part with a 262,144-octet line |
 
 ### `content/*.json`
 
@@ -90,9 +119,11 @@ own heuristics as long as they keep and drop the listed lines.
 
 ## Checking the fixtures themselves
 
-[`verify.py`](./verify.py) is an independent, minimal reading of AECS-1 §4.1.1, §5 and §6
-(not an implementation). It confirms every fixture's expected values agree with the
-specification. It uses only the Python standard library; the `schema/` checks run when
+[`verify.py`](./verify.py) is an independent, minimal reading of AECS-1 §4.1.1, §4.2,
+§4.3, §5 and §6 (not an implementation). It confirms every fixture's expected values agree
+with the specification. For whole messages it finds only the warnings it can determine from
+the header section and the top-level body part; a fixture's `warningsInclude` must list
+each of those that applies and nothing it cannot find. It uses only the Python standard library; the `schema/` checks run when
 `jsonschema` is installed and are skipped otherwise. It fails when it finds no fixtures.
 
 ```bash

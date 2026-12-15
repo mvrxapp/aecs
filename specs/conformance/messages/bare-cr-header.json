@@ -1,0 +1,17 @@
+{
+  "description": "A bare CR inside the Subject field. A header line ends only at CRLF or bare LF, so the CR and the text after it are part of the subject and there is no Message-ID field: messageId is synthetic, and rule 4 hashes 'sam@example.com:hello' + CR + 'message-id: <injected@example.org>:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IEhlbGxvDU1lc3NhZ2UtSUQ6IDxpbmplY3RlZEBleGFtcGxlLm9yZz4NCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpIZWxsby4NCg=="
+  },
+  "expected": {
+    "messageId": "generated-e2cdc6aca08a2994d8463556569df3a7@aecs.local",
+    "threadId": "6d447f6183c054de7209023d67894bd78481cc901f6f5fde536386c67267faee",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Hello\rMessage-ID: <injected@example.org>\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nHello.\r\n",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

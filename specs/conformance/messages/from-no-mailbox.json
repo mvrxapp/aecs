@@ -1,0 +1,17 @@
+{
+  "description": "A From field that is an empty group holds no mailbox, so metadata.from is null and from_email is the empty string: rule 4 hashes ':notice:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogVW5kaXNjbG9zZWQgc2VuZGVyczo7DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IE5vdGljZQ0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PVVURi04DQoNCk5vdGljZS4NCg=="
+  },
+  "expected": {
+    "messageId": "generated-035f76f0bc288291a572641053b2a0d3@aecs.local",
+    "threadId": "0206841e74bc1a87fd06b347dfeaac3ff58d6971c710f910f5236a975bf04cb2",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Undisclosed senders:;\r\nTo: Alex <alex@example.org>\r\nSubject: Notice\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nNotice.\r\n",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

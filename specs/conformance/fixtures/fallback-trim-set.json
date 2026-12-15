@@ -1,0 +1,17 @@
+{
+  "description": "Rule 4 trimming uses the Unicode White_Space set. Leading U+0085 (next line) and U+2003 (em space) are trimmed. Trimming from the end stops at U+FEFF, which is not White_Space, so the U+00A0 and U+0085 before it stay. A trim that drops U+FEFF or keeps a leading U+0085 gives a different hash. Hash input: 'finance@example.com:quarterly report' + U+00A0 + U+0085 + U+FEFF + ':2026-06-29T10:00:00Z'.",
+  "specSection": "AECS-1 §5, §5.5",
+  "input": {
+    "messageId": null,
+    "inReplyTo": null,
+    "references": [],
+    "from": "finance@example.com",
+    "subject": " Quarterly report ﻿",
+    "date": "2026-06-29T10:00:00Z"
+  },
+  "expected": {
+    "threadId": "bb8ecc0ef1efb727eed0f5ddf89b998c87c6fa59506673fae79d2026142d95cf",
+    "metadataDate": "2026-06-29T10:00:00Z",
+    "metadataTimestamp": 1782727200
+  }
+}

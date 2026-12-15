@@ -1,0 +1,17 @@
+{
+  "description": "0x00 octets in the Message-ID, In-Reply-To and body. An ID that contains a control character is not valid, so messageId is synthetic and rule 4 hashes 'sam@example.com:null bytes:2026-06-29T01:15:00Z'. The octets are valid UTF-8 but contain 0x00, so rawFull is base64.",
+  "specSection": "AECS-1 §4.3, §5.1, §5.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IE51bGwgYnl0ZXMNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCk1lc3NhZ2UtSUQ6IDxhAGJAZXhhbXBsZS5jb20+DQpJbi1SZXBseS1UbzogPGEAYkBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpCZWZvcmUAYWZ0ZXIuDQo="
+  },
+  "expected": {
+    "messageId": "generated-298f72b4f17c6d904974239f365d5d8e@aecs.local",
+    "threadId": "f3f5f44f7fbc0240a417a006c7dfc8ea7fdaaac697d6f34f09e29d45e24f27d3",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "base64",
+    "rawFull": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IE51bGwgYnl0ZXMNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCk1lc3NhZ2UtSUQ6IDxhAGJAZXhhbXBsZS5jb20+DQpJbi1SZXBseS1UbzogPGEAYkBleGFtcGxlLmNvbT4NCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpCZWZvcmUAYWZ0ZXIuDQo=",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

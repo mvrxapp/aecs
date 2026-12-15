@@ -1,0 +1,108 @@
+{
+  "description": "The first and last instants AECS-1 can represent, the two-digit-year pivot, the epoch boundary, the zone applied before the bounds, and ISO 8601 fractions discarded toward negative infinity.",
+  "specSection": "AECS-1 §6.1",
+  "cases": [
+    {
+      "name": "First representable instant",
+      "input": "Mon, 1 Jan 0001 00:00:00 +0000",
+      "metadataDate": "0001-01-01T00:00:00Z",
+      "metadataTimestamp": -62135596800
+    },
+    {
+      "name": "Last representable instant",
+      "input": "Fri, 31 Dec 9999 23:59:59 +0000",
+      "metadataDate": "9999-12-31T23:59:59Z",
+      "metadataTimestamp": 253402300799
+    },
+    {
+      "name": "Two-digit year 49 is 2049",
+      "input": "31 Dec 49 23:59:59 +0000",
+      "metadataDate": "2049-12-31T23:59:59Z",
+      "metadataTimestamp": 2524607999
+    },
+    {
+      "name": "Two-digit year 50 is 1950",
+      "input": "1 Jan 50 00:00:00 +0000",
+      "metadataDate": "1950-01-01T00:00:00Z",
+      "metadataTimestamp": -631152000
+    },
+    {
+      "name": "One second before the epoch",
+      "input": "31 Dec 1969 23:59:59 +0000",
+      "metadataDate": "1969-12-31T23:59:59Z",
+      "metadataTimestamp": -1
+    },
+    {
+      "name": "Zone moves the instant into year 1",
+      "input": "1 Jan 0001 00:30:00 -0100",
+      "metadataDate": "0001-01-01T01:30:00Z",
+      "metadataTimestamp": -62135591400
+    },
+    {
+      "name": "Zone moves the instant before year 1",
+      "input": "1 Jan 0001 00:30:00 +0100",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Zone moves the instant after year 9999",
+      "input": "31 Dec 9999 23:30:00 -0100",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "Zone keeps the instant inside year 9999",
+      "input": "31 Dec 9999 23:30:00 +0100",
+      "metadataDate": "9999-12-31T22:30:00Z",
+      "metadataTimestamp": 253402295400
+    },
+    {
+      "name": "Year 0000 is unparseable",
+      "input": "1 Jan 0000 00:00:00 +0000",
+      "metadataDate": null,
+      "metadataTimestamp": null
+    },
+    {
+      "name": "ISO 8601 first instant",
+      "input": "0001-01-01T00:00:00Z",
+      "metadataDate": "0001-01-01T00:00:00Z",
+      "metadataTimestamp": -62135596800
+    },
+    {
+      "name": "ISO 8601 last instant with a fraction",
+      "input": "9999-12-31T23:59:59.999Z",
+      "metadataDate": "9999-12-31T23:59:59Z",
+      "metadataTimestamp": 253402300799
+    },
+    {
+      "name": "ISO 8601 fraction before the epoch",
+      "input": "1969-12-31T23:59:59.999Z",
+      "metadataDate": "1969-12-31T23:59:59Z",
+      "metadataTimestamp": -1
+    },
+    {
+      "name": "ISO 8601 fraction with an offset",
+      "input": "1970-01-01T07:59:59.5+08:00",
+      "metadataDate": "1969-12-31T23:59:59Z",
+      "metadataTimestamp": -1
+    },
+    {
+      "name": "ISO 8601 negative offset",
+      "input": "2026-06-29T10:00:00-05:30",
+      "metadataDate": "2026-06-29T15:30:00Z",
+      "metadataTimestamp": 1782747000
+    },
+    {
+      "name": "ISO 8601 seconds of 60",
+      "input": "2026-06-30T23:59:60Z",
+      "metadataDate": "2026-06-30T23:59:59Z",
+      "metadataTimestamp": 1782863999
+    },
+    {
+      "name": "Largest numeric zone",
+      "input": "Mon, 29 Jun 2026 23:59:00 +2359",
+      "metadataDate": "2026-06-29T00:00:00Z",
+      "metadataTimestamp": 1782691200
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "description": "Two valid Message-ID fields. The first occurrence is used and duplicate-header is added.",
+  "specSection": "AECS-1 §4.2, §5.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IER1cGxpY2F0ZSBJRHMNCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCk1lc3NhZ2UtSUQ6IDxmaXJzdEBleGFtcGxlLmNvbT4NCk1lc3NhZ2UtSUQ6IDxzZWNvbmRAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9VVRGLTgNCg0KT25seSB0aGUgZmlyc3QgTWVzc2FnZS1JRCBjb3VudHMuDQo="
+  },
+  "expected": {
+    "messageId": "first@example.com",
+    "threadId": "first@example.com",
+    "threadIdSource": "message-id",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Duplicate IDs\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <first@example.com>\r\nMessage-ID: <second@example.com>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nOnly the first Message-ID counts.\r\n",
+    "warningsInclude": [
+      "duplicate-header"
+    ]
+  }
+}

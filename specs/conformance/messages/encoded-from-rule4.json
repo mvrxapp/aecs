@@ -1,0 +1,17 @@
+{
+  "description": "An encoded display name and an ISO-8859-1 encoded subject, no Message-ID. The subject decodes to 'Café booking' and the address is used as written before lowercasing: rule 4 hashes 'renee@example.com:café booking:2026-06-29T01:15:00Z' (metadata.timestamp 1782695700).",
+  "specSection": "AECS-1 §4.2, §5.5",
+  "input": {
+    "rawBase64": "RnJvbTogPT9VVEYtOD9RP1Jlbj1DMz1BOWU/PSA8UmVuZWVARXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6ID0/SVNPLTg4NTktMT9RP0NhZj1FOV9ib29raW5nPz0NCkRhdGU6IE1vbiwgMjkgSnVuIDIwMjYgMDk6MTU6MDAgKzA4MDANCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOA0KDQpTZWUgeW91IGF0IHRlbi4NCg=="
+  },
+  "expected": {
+    "messageId": "generated-0394e02a1b4442ade185d1e228086b28@aecs.local",
+    "threadId": "b90624ba0dcbfbc101619f43338af4f25f505f5afffe7a908d83fc8bafa9aa4f",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: =?UTF-8?Q?Ren=C3=A9e?= <Renee@Example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: =?ISO-8859-1?Q?Caf=E9_booking?=\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee you at ten.\r\n",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}

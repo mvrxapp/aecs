@@ -1,0 +1,16 @@
+{
+  "description": "A security block with empty result lists and only an encryption fact. verifier and verifiedAt are not required when no result is present.",
+  "specSection": "AECS-1 §4.8",
+  "valid": true,
+  "instance": {
+    "messageId": "m1@example.com",
+    "threadId": "m1@example.com",
+    "security": {
+      "authResults": [],
+      "signatures": [],
+      "encryption": {
+        "wasEncrypted": false
+      }
+    }
+  }
+}

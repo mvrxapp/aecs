@@ -1,5 +1,5 @@
 {
-  "description": "Explicit nulls where the specification allows them, a vendor x_ field, and an unknown field from a later version. All valid: consumers ignore unknown fields.",
+  "description": "Explicit nulls where the specification allows them, a vendor x_ field, an unknown field from a later version and an unknown algorithm registry. All valid: consumers ignore unknown fields. The authentication result carries verifier and verifiedAt, which §4.8 requires whenever results are present.",
   "specSection": "AECS-1 §3, §4, §9",
   "valid": true,
   "instance": {
@@ -30,6 +30,8 @@
       "anything": true
     },
     "security": {
+      "verifiedAt": "2026-06-29T14:32:04Z",
+      "verifier": "mx.example.com",
       "authResults": [
         {
           "method": "dkim",

@@ -1,0 +1,17 @@
+{
+  "description": "A Message-ID with a space inside the brackets. An ID that contains whitespace is not valid, so messageId is synthetic and rule 4 hashes 'sam@example.com:spaced id:2026-06-29T01:15:00Z'.",
+  "specSection": "AECS-1 §4.1.1, §5.1, §5.3",
+  "input": {
+    "rawBase64": "RnJvbTogU2FtIDxzYW1AZXhhbXBsZS5jb20+DQpUbzogQWxleCA8YWxleEBleGFtcGxlLm9yZz4NClN1YmplY3Q6IFNwYWNlZCBJRA0KRGF0ZTogTW9uLCAyOSBKdW4gMjAyNiAwOToxNTowMCArMDgwMA0KTWVzc2FnZS1JRDogPGZvbyBiYXJAZXhhbXBsZS5jb20+DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9VVRGLTgNCg0KSGVsbG8uDQo="
+  },
+  "expected": {
+    "messageId": "generated-74645e716a9d661a73a7d51816894f52@aecs.local",
+    "threadId": "947e585138f42b9183c5dad85cab68c4a164808f40df12418a159fedebe23b30",
+    "threadIdSource": "fallback",
+    "rawFullEncoding": "utf8",
+    "rawFull": "From: Sam <sam@example.com>\r\nTo: Alex <alex@example.org>\r\nSubject: Spaced ID\r\nDate: Mon, 29 Jun 2026 09:15:00 +0800\r\nMessage-ID: <foo bar@example.com>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nHello.\r\n",
+    "warningsInclude": [
+      "message-id-synthesized"
+    ]
+  }
+}
