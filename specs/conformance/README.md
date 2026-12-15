@@ -133,6 +133,7 @@ limit: the object is returned with identifiers from the header section.
 | [`html-hidden-row-section-end-tag.json`](./messages/html-hidden-row-section-end-tag.json) | A table section end tag not in scope is ignored in a hidden row |
 | [`html-hidden-search-special.json`](./messages/html-hidden-search-special.json) | `search` is a special element |
 | [`html-hidden-plaintext-formatting.json`](./messages/html-hidden-plaintext-formatting.json) | Text in `plaintext` reopens a hidden formatting element |
+| [`html-hidden-ruby-implied-end.json`](./messages/html-hidden-ruby-implied-end.json) | A ruby `rt` start tag closes an open `p` |
 | [`html-cut-pending-table-text.json`](./messages/html-cut-pending-table-text.json) | Table text pending at a cut tag is kept |
 | [`content-html-selected-leaf-first.json`](./messages/content-html-selected-leaf-first.json) | A selected HTML leaf wins `content.html` over an earlier unselected alternative |
 | [`content-html-line-endings.json`](./messages/content-html-line-endings.json) | `content.html` has LF line endings |
