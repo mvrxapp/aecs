@@ -5,7 +5,9 @@ in Rust. It is an example, not a reference: the specification is the only normat
 and where this crate disagrees with it, the specification is right. It is checked against
 the [conformance suite](../../specs/conformance/) like any other implementation.
 
-It claims the **Core producer** and **Content producer** profiles (§10.1, §10.2).
+It claims the **Core producer** and **Content producer** profiles (§10.1, §10.2), and its
+`aecs-driver` binary answers every op in [DRIVER.md](../../specs/conformance/DRIVER.md). The
+crate is MIT licensed and not published to crates.io (`publish = false`).
 
 ## What it does
 
@@ -41,13 +43,13 @@ println!("{}", serde_json::to_string_pretty(&email).unwrap());
 `normalize_with` takes `NormalizeOptions`: the `forAI` limit in code points (8,000 by
 default; AECS-1 sets none), a fixed `processedAt`, and `receivedAt` from your transport.
 
-## Running it
+## Run the checks
 
-From this directory, with Rust 1.88 or later and Node 22:
+From the repository root, with Rust 1.88 or later and Node 22 (for the runner):
 
 ```bash
-cargo test                                   # unit, conformance and robustness tests
-cargo clippy --all-targets -- -D warnings
+cargo test --manifest-path examples/rust/Cargo.toml     # unit, conformance and robustness tests
+cargo clippy --manifest-path examples/rust/Cargo.toml --all-targets -- -D warnings
 ```
 
 `cargo test` builds the `aecs-driver` binary and runs the repository's conformance runner
@@ -67,6 +69,16 @@ parser, cleaning and the HTML renderer, checking the invariants AECS-1 states (o
 `rawFull`, a non-empty `clean` for a non-empty body, `segments` that rebuild `clean`, `forAI`
 within its limit). They are seeded and deterministic. Run them longer with
 `AECS_FUZZ_ITERATIONS=200000 cargo test --release --test robustness`.
+
+## Known limits
+
+- `security` holds only `sourceDigest`. Nothing is read from `Authentication-Results`, and no
+  signature is verified.
+- `thread.position` is always `null`: the crate normalises one message at a time and has no
+  thread reconciliation step.
+- The whole message is held in memory; there is no streaming interface.
+- The MIME reader is deliberately small. It follows AECS-1 §4.3.2 for body selection but is
+  not a general-purpose MIME library.
 
 ## Choices this example makes
 

@@ -1,8 +1,9 @@
 # Storage examples
 
-Schemas and code for storing AECS `NormalizedEmail` objects, following
-the [storage and indexing guide](../../guides/storage.md).
-The docs site has a guide for each: <https://mvrxapp.github.io/aecs/storage/>.
+Schemas and code for storing AECS `NormalizedEmail` objects, following the
+[storage and indexing guide](../../guides/storage.md). These are examples, not part of the
+specification: AECS-1 says nothing about storage, and conformance does not depend on any
+of this. The docs site has a page for each: <https://mvrxapp.github.io/aecs/storage/>.
 
 | File | What it is | Tested here |
 |---|---|---|
@@ -35,10 +36,23 @@ point, not a finished storage integration.
   `threadId` are required; omitted or `null` fields become empty arrays or `null` columns.
   It throws a `TypeError` if either required field is missing.
 
-`test/storage.test.mjs` runs the tested files and checks that each docs page embeds its
-example file verbatim, so the docs and the files cannot drift apart.
+## Run the checks
 
-The layout in short:
+The tested files run in the TypeScript example's test suite,
+[`examples/typescript/test/storage.test.mjs`](../typescript/test/storage.test.mjs). It also
+checks that each docs page under `docs/src/content/docs/storage/` embeds its example file
+verbatim, so the docs and the files cannot drift apart. From the repository root, with
+Node 22 (for `node:sqlite`):
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm test
+```
+
+If you change a file here, update the matching docs page in the same change.
+
+## Layout
 
 - **Hot** `aecs_messages`: one small row per message with `forai`. Every list, thread and
   LLM query reads only this.

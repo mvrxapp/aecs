@@ -1,9 +1,14 @@
 # AECS-1 example implementation in Python
 
-This is an **example** of [AECS-1 1.2 (draft)](../../specs/AECS-1-ai-email-consumption.md), not
-part of the specification. Where it and the specification disagree, the specification is right.
-It uses the Python standard library only (Python 3.11 or later) and the `email` package with
-`policy.default` for MIME.
+An example implementation of [AECS-1 1.2 (draft)](../../specs/AECS-1-ai-email-consumption.md)
+in Python. It is an example, not the specification: AECS-1 is the only normative text, and
+where this package disagrees with it, the specification is right. It is checked against the
+[conformance suite](../../specs/conformance/) like every other implementation.
+
+It claims the **Core producer** and **Content producer** profiles (§10.1, §10.2), and its
+driver answers every op in [DRIVER.md](../../specs/conformance/DRIVER.md). It uses the
+Python standard library only (Python 3.11 or later), with the `email` package and
+`policy.default` for MIME. It is not packaged for PyPI.
 
 ## Use
 
@@ -40,22 +45,7 @@ The pieces are usable on their own: `thread_id`, `extract_ids`, `valid_message_i
 | `aecs/htmltext.py` | Text from HTML, with hidden content dropped |
 | `aecs/charsets.py` | Charset labels resolved as the WHATWG Encoding Standard does |
 | `aecs/normalize.py` | Body selection, attachments, headers and the whole object |
-
-## Choices this example makes
-
-- `security` holds only `sourceDigest`, a SHA-256 this producer computes over the octets of
-  `rawFull`. Nothing is read from `Authentication-Results`.
-- Quoted context above an authored line is bounded to 5 lines, with an omission marker.
-- A signature is removed only when it is trailing, follows an authored line and holds no
-  quoted lines: up to 10 lines after `-- `, 4 after a bare `--`, none after a mobile line
-  such as `Sent from my iPhone`, 15 after a confidentiality notice, and 2 after a closing
-  salutation in the last 4 lines.
-- When `forAI` is over its limit, quoted context goes first, then forwarded content after its
-  first lines, then the middle of what remains (three quarters of the budget kept at the start).
-- Text made only of characters that must be removed (Unicode Tag characters) gives an empty
-  `clean` with `processing.cleanFallback` set: the invisible-character rule wins.
-- The size of a `message/rfc822` or `multipart/encrypted` attachment is the length of its body
-  as the email package serialises it, which can differ slightly from the octets received.
+| `driver.py` | The conformance driver |
 
 ## Run the checks
 
@@ -68,5 +58,35 @@ node conformance/run.mjs -- python3 examples/python/driver.py
 
 The unit tests include the conformance runner (skipped when `node` is missing) and a seeded
 fuzz test. Replay or lengthen a fuzz run with `AECS_FUZZ_SEED=<n> AECS_FUZZ_ROUNDS=<n>`. When
-the `jsonschema` package is installed, every object the tests produce is also checked against
+the `jsonschema` package is installed (CI pins 4.26.0), every object the tests produce, and
+every `normalize` result the runner sees, is also checked against
 [`specs/schema/normalized-email.schema.json`](../../specs/schema/normalized-email.schema.json).
+
+## Known limits
+
+- `security` holds only `sourceDigest`, a SHA-256 this producer computes over the octets of
+  `rawFull`. Nothing is read from `Authentication-Results`, and no signature is verified.
+- The whole message is read into memory; there is no streaming interface.
+- The size of a `message/rfc822` or `multipart/encrypted` attachment is the length of its body
+  as the email package serialises it, which can differ slightly from the octets received.
+- `thread.position` is always `null`: the package normalises one message at a time and has
+  no thread reconciliation step.
+
+## Choices this example makes
+
+These are places where AECS-1 leaves a choice to the producer. They are this package's
+choices, not requirements.
+
+- Quoted context above an authored line is bounded to 5 lines, with an omission marker.
+- A signature is removed only when it is trailing, follows an authored line and holds no
+  quoted lines: up to 10 lines after `-- `, 4 after a bare `--`, none after a mobile line
+  such as `Sent from my iPhone`, 15 after a confidentiality notice, and 2 after a closing
+  salutation in the last 4 lines.
+- When `forAI` is over its limit, quoted context goes first, then forwarded content after its
+  first lines, then the middle of what remains (three quarters of the budget kept at the start).
+- Text made only of characters that must be removed (Unicode Tag characters) gives an empty
+  `clean` with `processing.cleanFallback` set: the invisible-character rule wins.
+
+## Licence
+
+MIT, like the rest of the repository's code. The specification is CC0.
