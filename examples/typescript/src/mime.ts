@@ -9,6 +9,7 @@
  * Neither throws. Work is linear in the input size times MAX_MIME_DEPTH.
  */
 import { type Decoded, decodeBytes, decodeUtf8OrWindows1252 } from "./charsets.js";
+import { trimWhiteSpace } from "./threading.js";
 
 /** Deepest multipart nesting that is parsed; deeper content becomes one opaque attachment. */
 export const MAX_MIME_DEPTH = 32;
@@ -124,14 +125,6 @@ function append(target: number[], bytes: Uint8Array): void {
 // --- headers ---------------------------------------------------------------------------
 
 /**
- * Unfold a header value: a CRLF or bare LF before a space or tab is removed (RFC 5322 §2.2.3).
- * A line ends only at CRLF or bare LF, so a bare CR is part of the value and stays (AECS-1 §4.2).
- */
-function unfold(value: string): string {
-  return value.replace(/\r?\n(?=[ \t])/g, "");
-}
-
-/**
  * Split a header block from its body. Returns the fields and where the body starts.
  *
  * With `top`, the block is the message's own header section, and a block past
@@ -145,7 +138,9 @@ export function parseHeaderBlock(
   warnings: Warnings,
   top = false,
 ): { headers: HeaderField[]; bodyStart: number } {
-  const raw: Array<[number, number]> = []; // byte ranges of logical fields
+  // Each logical field is the content of its lines, line breaks removed (that is the
+  // unfolding), as byte ranges.
+  const raw: Array<Array<[number, number]>> = [];
   let bodyStart = end;
   let limited = false;
   const limit = (kind: HeaderLimitError["limit"]) => {
@@ -160,38 +155,73 @@ export function parseHeaderBlock(
     if (lineStart === 0 && isMboxSeparator(bytes, lineStart, lineEnd)) continue;
     const first = bytes[lineStart]!;
     const continuation = (first === 0x20 || first === 0x09) && raw.length > 0;
-    if (!continuation && !isFieldLine(bytes, lineStart, lineEnd)) {
-      // A line that is neither a field nor a continuation ends the header block.
-      warnings.add("malformed-mime");
-      bodyStart = lineStart;
-      break;
+    if (!continuation) {
+      if (top) {
+        // AECS-1 §4.2: in the message header section, a line holding a colon starts a field
+        // (a whitespace-led first line included), and any other line is skipped: it does not
+        // end the header section.
+        if (bytes.subarray(lineStart, lineEnd).indexOf(0x3a) < 0) {
+          warnings.add("malformed-mime");
+          if (!limited && lineEnd - start > MAX_HEADER_BYTES) limit("header-bytes");
+          continue;
+        }
+      } else if (!isFieldLine(bytes, lineStart, lineEnd)) {
+        // In a MIME part header, a line that is neither a field nor a continuation ends the
+        // header block, so a part that lacks its blank line keeps its text as the body.
+        warnings.add("malformed-mime");
+        bodyStart = lineStart;
+        break;
+      }
     }
     // The bound covers every octet of the section, continuation lines included, so no single
     // field (a long References, say) is ever cut short.
     if (!limited && lineEnd - start > MAX_HEADER_BYTES) limit("header-bytes");
     if (continuation) {
-      if (!limited) raw[raw.length - 1]![1] = lineEnd;
+      if (!limited) raw[raw.length - 1]!.push([lineStart, lineEnd]);
       continue;
     }
     if (!limited && raw.length >= MAX_HEADER_FIELDS) limit("header-fields");
-    if (!limited) raw.push([lineStart, lineEnd]);
+    if (!limited) raw.push([[lineStart, lineEnd]]);
   }
   if (limited) {
     warnings.add("body-truncated");
     warnings.add(LIMIT_WARNING);
   }
   const headers: HeaderField[] = [];
-  for (const [fieldStart, fieldEnd] of raw) {
-    const decoded = decodeUtf8OrWindows1252(bytes.subarray(fieldStart, fieldEnd));
+  for (const segments of raw) {
+    const decoded = decodeUtf8OrWindows1252(join(bytes, segments));
     if (decoded.fallback) warnings.add("charset-fallback");
     const colon = decoded.text.indexOf(":");
     headers.push({
-      name: decoded.text.slice(0, colon).trim().toLowerCase(),
+      name: trimBlanks(decoded.text.slice(0, colon)).toLowerCase(),
       // Only the blanks around the value: a bare CR or other character stays (AECS-1 §4.2).
-      value: unfold(decoded.text.slice(colon + 1)).replace(/^[ \t]+|[ \t]+$/g, ""),
+      value: trimBlanks(decoded.text.slice(colon + 1)),
     });
   }
   return { headers, bodyStart };
+}
+
+/** The octets of `segments` of `bytes`, concatenated. */
+function join(bytes: Uint8Array, segments: Array<[number, number]>): Uint8Array {
+  if (segments.length === 1) return bytes.subarray(segments[0]![0], segments[0]![1]);
+  let length = 0;
+  for (const [from, to] of segments) length += to - from;
+  const out = new Uint8Array(length);
+  let offset = 0;
+  for (const [from, to] of segments) {
+    out.set(bytes.subarray(from, to), offset);
+    offset += to - from;
+  }
+  return out;
+}
+
+/** Remove spaces and tabs from both ends. A scan, not a regular expression: linear on long runs. */
+function trimBlanks(value: string): string {
+  let from = 0;
+  let to = value.length;
+  while (from < to && (value[from] === " " || value[from] === "\t")) from++;
+  while (to > from && (value[to - 1] === " " || value[to - 1] === "\t")) to--;
+  return value.slice(from, to);
 }
 
 /** An mbox "From " separator line at the very start of a message (not a header field). */
@@ -309,52 +339,127 @@ export function parseStructured(value: string | null, warnings: Warnings): {
 
 // --- encoded words (RFC 2047) ------------------------------------------------------------
 
-const ENCODED_WORD = /=\?([^?\s]+)\?([bBqQ])\?([^?\s]*)\?=/g;
+/**
+ * The characters Python's `str.isspace()` accepts, which is what `\s` means in the reference
+ * checker's encoded-word pattern (specs/conformance/verify.py). It differs from JavaScript's
+ * `\s` (U+001C to U+001F in, U+FEFF out).
+ */
+const PY_SPACE = "\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const ENCODED_WORD = new RegExp(`=\\?([^?${PY_SPACE}]+)\\?([BbQq])\\?([^?${PY_SPACE}]*)\\?=`, "g");
 
-/** Decode RFC 2047 encoded words. Adjacent words (whitespace between) are joined. */
+/**
+ * Decode the RFC 2047 encoded words in an unstructured value (AECS-1 §4.2).
+ *
+ * Each encoded word is decoded on its own, never joined with its neighbour first, so two
+ * halves of one UTF-8 sequence in adjacent words each decode to U+FFFD. Whitespace between
+ * two adjacent decoded words is dropped. A word that cannot be decoded (a Q word with an
+ * escape that is not two hex digits or with a non-ASCII character, a B word that is not
+ * canonical base64) stays literal, as does the whitespace before it. A charset is resolved as
+ * for a text leaf; an unknown one is treated as no charset and adds `charset-fallback`.
+ */
 export function decodeEncodedWords(value: string, warnings?: Warnings): string {
   if (!value.includes("=?")) return value;
   let out = "";
-  let last = 0;
-  let pending: { charset: string; bytes: number[] } | null = null;
-  const flush = () => {
-    if (!pending) return;
-    const decoded = decodeBytes(Uint8Array.from(pending.bytes), pending.charset);
-    if (decoded.fallback) warnings?.add("charset-fallback");
-    out += decoded.text;
-    pending = null;
-  };
+  let pos = 0;
+  let lastWasWord = false;
   for (const match of value.matchAll(ENCODED_WORD)) {
-    const between = value.slice(last, match.index);
-    if (!(pending && /^[ \t]*$/.test(between))) {
-      flush();
-      out += between;
-    }
-    const charset = match[1]!.split("*")[0]!.toLowerCase();
-    const bytes = match[2]!.toLowerCase() === "b" ? decodeBase64Text(match[3]!) : decodeQWord(match[3]!);
-    if (pending && (pending as { charset: string }).charset === charset) {
-      append((pending as { bytes: number[] }).bytes, bytes);
+    const between = value.slice(pos, match.index);
+    const decoded = decodeEncodedWord(match[1]!, match[2]!, match[3]!);
+    if (decoded === null) {
+      out += between + match[0];
+      lastWasWord = false;
     } else {
-      flush();
-      pending = { charset, bytes: Array.from(bytes) };
+      if (!(lastWasWord && trimWhiteSpace(between) === "")) out += between;
+      out += decoded.text;
+      if (decoded.fallback) warnings?.add("charset-fallback");
+      lastWasWord = true;
     }
-    last = match.index! + match[0].length;
+    pos = match.index! + match[0].length;
   }
-  flush();
-  return out + value.slice(last);
+  return out + value.slice(pos);
 }
 
-function decodeQWord(text: string): Uint8Array {
+/** One encoded word's text, or null when it is invalid and stays literal. */
+function decodeEncodedWord(charset: string, encoding: string, payload: string): Decoded | null {
+  const label = charset.split("*")[0]!;
+  const octets = encoding === "B" || encoding === "b" ? decodeBase64Strict(payload) : decodeQWord(payload);
+  return octets === null ? null : decodeBytes(octets, label);
+}
+
+/**
+ * A Q-encoded payload, or null when it stays literal: an `=` not followed by two characters
+ * that form an octet, or a character outside ASCII. Read by code point, as the reference
+ * checker reads it.
+ */
+function decodeQWord(text: string): Uint8Array | null {
+  const chars = Array.from(text);
   const out: number[] = [];
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    if (ch === "_") out.push(0x20);
-    else if (ch === "=" && /^[0-9a-f]{2}$/i.test(text.slice(i + 1, i + 3))) {
-      out.push(Number.parseInt(text.slice(i + 1, i + 3), 16));
-      i += 2;
-    } else append(out, encoder.encode(ch));
+  for (let i = 0; i < chars.length; ) {
+    const ch = chars[i]!;
+    if (ch === "=") {
+      if (i + 2 >= chars.length) return null;
+      const value = hexPair(chars[i + 1]!, chars[i + 2]!);
+      if (value === null) return null;
+      out.push(value);
+      i += 3;
+      continue;
+    }
+    const code = ch.codePointAt(0)!;
+    if (code === 0x5f) out.push(0x20);
+    else if (code < 0x80) out.push(code);
+    else return null;
+    i += 1;
   }
   return Uint8Array.from(out);
+}
+
+/**
+ * The octet a two-character escape stands for, read as the reference checker reads it
+ * (Python `int(pair, 16)`, then an octet from 0 to 255): two hex digits, or a sign and one
+ * hex digit. A hex digit is 0-9, a-f, A-F or any other Unicode decimal digit. Otherwise null.
+ */
+function hexPair(first: string, second: string): number | null {
+  if (first === "+" || first === "-") {
+    const digit = hexDigit(second);
+    if (digit === null) return null;
+    return first === "-" && digit !== 0 ? null : digit;
+  }
+  const high = hexDigit(first);
+  const low = hexDigit(second);
+  return high === null || low === null ? null : high * 16 + low;
+}
+
+const DECIMAL_DIGIT = /^\p{Nd}$/u;
+
+function hexDigit(ch: string): number | null {
+  const code = ch.codePointAt(0)!;
+  if (code >= 0x30 && code <= 0x39) return code - 0x30;
+  if (code >= 0x41 && code <= 0x46) return code - 0x37;
+  if (code >= 0x61 && code <= 0x66) return code - 0x57;
+  if (code < 0x80 || !DECIMAL_DIGIT.test(ch)) return null;
+  // Unicode encodes each set of decimal digits as ten consecutive code points from zero, so
+  // a digit's value is its distance from the start of its run, modulo ten.
+  let zero = code;
+  while (zero > 0 && DECIMAL_DIGIT.test(String.fromCodePoint(zero - 1))) zero--;
+  return (code - zero) % 10;
+}
+
+const BASE64_ALPHABET = /^[A-Za-z0-9+/]*$/;
+
+/**
+ * Canonical base64 (RFC 4648 §4), or null: only the standard alphabet, a data length that is
+ * not one more than a multiple of four, and exactly the padding that completes the last
+ * quantum. Bits left over in the last character are ignored.
+ */
+function decodeBase64Strict(text: string): Uint8Array | null {
+  let data = text.length;
+  while (data > 0 && text.charCodeAt(data - 1) === 0x3d) data--;
+  const body = text.slice(0, data);
+  if (!BASE64_ALPHABET.test(body)) return null;
+  const remainder = data % 4;
+  if (remainder === 1) return null;
+  if (text.length - data !== (remainder === 0 ? 0 : 4 - remainder)) return null;
+  return decodeBase64(encoder.encode(body));
 }
 
 // --- transfer encodings -------------------------------------------------------------------
@@ -392,10 +497,6 @@ export function decodeBase64(input: Uint8Array): Uint8Array {
     }
   }
   return out.subarray(0, length);
-}
-
-function decodeBase64Text(text: string): Uint8Array {
-  return decodeBase64(encoder.encode(text));
 }
 
 const HEX = (byte: number): number => {

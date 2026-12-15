@@ -351,7 +351,8 @@ export function buildSegments(lines: Line[]): Segment[] {
 
 // --- forAI (§4.3.4) ----------------------------------------------------------------------------
 
-const CID = /\[cid:([^\]\s]*)\]/gi;
+/** `[^\][\s]`: a run never crosses another `[`, so repeated `[cid:` is linear, not quadratic. */
+const CID = /\[cid:([^\][\s]*)\]/gi;
 const FORWARD_HEADER = /^(?:From|Date|Sent|Subject|To|Cc):\s.*$/i;
 
 function codePoints(value: string): number {

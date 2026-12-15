@@ -335,7 +335,8 @@ test("encoded CRLF in a header never supplies a header", async () => {
   // subject as text (they feed the rule 4 hash, §5.5) and start no field.
   assert.equal(email.metadata.subject, "a\r\nX-Injected: 1");
   assert.deepEqual(email.metadata.bcc, []);
-  assert.ok(!/[\r\n]/.test(email.metadata.from.name));
+  // The display name is decoded text too: the CR and LF stay in it and start nothing.
+  assert.equal(email.metadata.from.name, "Eve\r\nBcc: x@example.com");
   assert.equal(email.metadata.from.email, "eve@example.com");
 });
 
@@ -435,7 +436,9 @@ test("§4.2: metadata.from is the first mailbox under the entry rule", () => {
     ["MAILER-DAEMON, Mailer <>, b@example.com", { name: null, email: "b@example.com" }],
     ["a@example.com, B <b@example.com>", { name: null, email: "a@example.com" }],
     ["Alice <a,b@example.com>", { name: "Alice", email: "a,b@example.com" }],
-    ["Alice < a@example.com >", null],
+    // Inside <...> the addr-spec is trimmed of White_Space, as outside.
+    ["Alice < a@example.com >", { name: "Alice", email: "a@example.com" }],
+    ["Alice <\u00a0a@example.com\u3000>", { name: "Alice", email: "a@example.com" }],
     ["a b@example.com", null],
     ["Undisclosed senders:;", null],
     ["=?utf-8?q?Ren=C3=A9?= <r@example.com>", { name: "René", email: "r@example.com" }],

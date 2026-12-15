@@ -1,9 +1,9 @@
-import { addressParser } from "postal-mime";
 import { buildAttachmentContext } from "./attachments.js";
 import { buildSegments, cleanBody, type CleanResult, deriveForAI, makeForAI, removeInvisibleCharacters } from "./content.js";
 import { renderHtml } from "./html.js";
 import {
   HeaderLimitError,
+  LIMIT_WARNING,
   type MimePart,
   Warnings,
   checkDuplicateHeaders,
@@ -158,6 +158,10 @@ async function build(raw: Uint8Array, options: ParseOptions, warnings: Warnings)
         if (leaf.kind === "plain") return leaf.text;
         const rendered = renderHtml(leaf.text);
         hidden ||= rendered.hidden;
+        if (rendered.truncated) {
+          warnings.add("body-truncated");
+          warnings.add(LIMIT_WARNING);
+        }
         return rendered.text;
       })
       .join("\n\n");
@@ -170,6 +174,10 @@ async function build(raw: Uint8Array, options: ParseOptions, warnings: Warnings)
   if (textSource === "text/plain" && body.alternativeHtml !== null) {
     const alternative = renderHtml(body.alternativeHtml);
     hidden ||= alternative.hidden;
+    if (alternative.truncated) {
+      warnings.add("body-truncated");
+      warnings.add(LIMIT_WARNING);
+    }
     if (mismatch(text ?? "", alternative.text)) warnings.add("alternative-mismatch");
   } else if (textSource === "text/html" && body.alternativePlain !== null) {
     if (mismatch(body.alternativePlain, text ?? "")) warnings.add("alternative-mismatch");
@@ -188,11 +196,11 @@ async function build(raw: Uint8Array, options: ParseOptions, warnings: Warnings)
     threadId,
     metadata: {
       from,
-      sender: addresses(header("sender"))[0] ?? null,
-      replyTo: addresses(header("reply-to")),
-      to: addresses(header("to")),
-      cc: addresses(header("cc")),
-      bcc: addresses(header("bcc")),
+      sender: addresses(header("sender"), warnings)[0] ?? null,
+      replyTo: addresses(header("reply-to"), warnings),
+      to: addresses(header("to"), warnings),
+      cc: addresses(header("cc"), warnings),
+      bcc: addresses(header("bcc"), warnings),
       subject,
       date: date.date,
       timestamp: date.timestamp,
@@ -351,26 +359,15 @@ function decodedHeader(value: string | null, warnings: Warnings): string | null 
 }
 
 /**
- * `metadata.from`: the first mailbox in a `From` value (AECS-1 §4.2), or null.
- *
- * Entries are split on commas outside quoted strings, comments and angle brackets. An entry's
- * addr-spec is the text inside its `<...>`, otherwise the entry with comments removed,
- * trimmed. It is a mailbox only if it has no whitespace or control character and an `@` with a
- * character on each side; other entries are skipped. The rule 4 thread hash uses this address
- * (§5.5), so it is exact and deliberately simple: `MAILER-DAEMON`, `Mailer <>` and `a@` hold no
- * mailbox. `name` is the display name before the `<`, unquoted and decoded, or null.
+ * `metadata.from`: the first entry of a `From` value that is a mailbox (AECS-1 §4.2), or null.
+ * The rule 4 thread hash uses this address (§5.5), so it is exact and deliberately simple:
+ * `MAILER-DAEMON`, `Mailer <>` and `a@` hold no mailbox.
  */
 export function firstMailbox(value: string | null, warnings?: Warnings): Address | null {
   if (value === null) return null;
-  for (const entry of splitEntries(value)) {
-    const email = entry.angle ?? trimWhiteSpace(entry.outside);
-    if (!isMailbox(email)) continue;
-    let name: string | null = null;
-    if (entry.angle !== null) {
-      const display = decodeEncodedWords(trimWhiteSpace(entry.display), warnings);
-      name = trimWhiteSpace(display.replace(/[\r\n]+/g, "")) || null;
-    }
-    return { name, email };
+  for (const entry of addressEntries(value)) {
+    const address = entryAddress(entry, warnings);
+    if (isMailbox(address.email)) return address;
   }
   return null;
 }
@@ -384,138 +381,111 @@ function isMailbox(value: string): boolean {
   return false;
 }
 
-interface FromEntry {
-  /** Text inside the entry's first `<...>` outside quotes and comments, or null. */
-  angle: string | null;
-  /** The entry with comments removed (quoted strings kept as written). */
-  outside: string;
-  /** Text before the `<`, comments removed, quoted strings unquoted. */
-  display: string;
+/** Where a character of an address field stands. */
+type Context = "top" | "quoted" | "comment" | "angle";
+
+/** One entry of an address field: its characters and the context of each. */
+interface Entry {
+  chars: string[];
+  contexts: Context[];
 }
 
-/** Split a From value into entries on commas outside quoted strings, comments and `<...>`. */
-function splitEntries(value: string): FromEntry[] {
-  const entries: FromEntry[] = [];
-  let entry: FromEntry & { inAngle: boolean; angleText: string; closed: boolean } = fresh();
-  function fresh() {
-    return { angle: null, outside: "", display: "", inAngle: false, angleText: "", closed: false };
-  }
-  const finish = () => {
-    entries.push({ angle: entry.closed ? entry.angleText : null, outside: entry.outside, display: entry.display });
-    entry = fresh();
+/**
+ * Split an address field into entries (AECS-1 §4.2). A comma, or the semicolon that ends a
+ * group, ends an entry; a group's colon discards the text before it (the group name). None of
+ * them counts inside a quoted string, a comment or angle brackets, and inside angle brackets
+ * only ">" is recognised. Structure is read before any decoding, so text inside quoted strings
+ * and encoded words never supplies a delimiter. One linear pass.
+ */
+function addressEntries(value: string): Entry[] {
+  const entries: Entry[] = [];
+  let current: Entry = { chars: [], contexts: [] };
+  let context: Context = "top";
+  let depth = 0;
+  let escaped = false;
+  const add = (ch: string, where: Context) => {
+    current.chars.push(ch);
+    current.contexts.push(where);
   };
-  let quoted = false;
-  let comment = 0;
-  for (let i = 0; i < value.length; i++) {
-    const ch = value[i]!;
-    if (entry.inAngle) {
-      // Inside <...>: everything up to the next ">" is the addr-spec, a comma included.
-      // A later <...> in the same entry does not replace the first.
-      if (ch === ">") {
-        entry.inAngle = false;
-        entry.closed = true;
-      } else if (!entry.closed) entry.angleText += ch;
-      entry.outside += ch;
-      continue;
-    }
-    if (quoted) {
-      if (ch === "\\" && i + 1 < value.length) {
-        entry.outside += ch + value[i + 1];
-        if (!entry.closed) entry.display += value[i + 1];
-        i++;
-        continue;
+  for (const ch of value) {
+    if (context === "quoted") {
+      add(ch, context);
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') context = "top";
+    } else if (context === "comment") {
+      add(ch, context);
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === "(") depth++;
+      else if (ch === ")") {
+        depth--;
+        if (depth === 0) context = "top";
       }
-      entry.outside += ch;
-      if (ch === '"') quoted = false;
-      else if (!entry.closed) entry.display += ch;
-      continue;
-    }
-    if (comment) {
-      if (ch === "\\") i++;
-      else if (ch === "(") comment++;
-      else if (ch === ")") comment--;
-      continue;
-    }
-    if (ch === '"') {
-      quoted = true;
-      entry.outside += ch;
-    } else if (ch === "(") comment = 1;
-    else if (ch === ",") finish();
-    else if (ch === "<") {
-      entry.inAngle = true;
-      entry.outside += ch;
+    } else if (context === "angle") {
+      if (ch === ">") {
+        context = "top";
+        add(ch, "top");
+      } else add(ch, context);
+    } else if (ch === "," || ch === ";") {
+      entries.push(current);
+      current = { chars: [], contexts: [] };
+    } else if (ch === ":") {
+      current = { chars: [], contexts: [] };
     } else {
-      entry.outside += ch;
-      if (!entry.closed) entry.display += ch;
+      if (ch === '"') context = "quoted";
+      else if (ch === "(") {
+        context = "comment";
+        depth = 1;
+      } else if (ch === "<") context = "angle";
+      add(ch, context);
     }
   }
-  finish();
+  entries.push(current);
   return entries;
+}
+
+/**
+ * The addr-spec and display name of one entry (AECS-1 §4.2). With a closed `<...>`, the
+ * addr-spec is the text inside the first one, trimmed of White_Space, and the name is the text
+ * before it without comments or double quotes, encoded words decoded, or null when empty.
+ * Otherwise the addr-spec is the entry without comments, trimmed, and there is no name.
+ */
+function entryAddress(entry: Entry, warnings?: Warnings): Address {
+  const { chars, contexts } = entry;
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] !== "<" || contexts[i] !== "angle") continue;
+    let close = i + 1;
+    while (close < chars.length && contexts[close] === "angle") close++;
+    if (close >= chars.length) break; // unclosed: no bracketed address
+    let phrase = "";
+    for (let j = 0; j < i; j++) if (contexts[j] !== "comment" && chars[j] !== '"') phrase += chars[j];
+    const name = trimWhiteSpace(decodeEncodedWords(trimWhiteSpace(phrase), warnings));
+    return { name: name || null, email: trimWhiteSpace(chars.slice(i + 1, close).join("")) };
+  }
+  let text = "";
+  for (let j = 0; j < chars.length; j++) if (contexts[j] !== "comment") text += chars[j];
+  return { name: null, email: trimWhiteSpace(text) };
 }
 
 /** Most mailboxes read from one address header. */
 export const MAX_ADDRESSES = 1_000;
 
 /**
- * Mailboxes in an address header; groups are flattened, an empty group contributes nothing.
- * The list is split here in one linear pass, and each mailbox is parsed on its own, so a
- * header with thousands of entries costs linear time.
+ * The mailboxes of an address header, in order (AECS-1 §4.2): each entry that is a mailbox,
+ * read exactly as `metadata.from` reads one, so `a@` and `a @x.example` are skipped. Groups are
+ * flattened and an empty group contributes nothing. Linear in the value.
  */
-function addresses(value: string | null): Address[] {
+function addresses(value: string | null, warnings?: Warnings): Address[] {
   if (!value) return [];
   const out: Address[] = [];
-  for (const chunk of splitAddressList(value)) {
-    for (const item of addressParser(chunk, { flatten: true })) {
-      // AECS-1 §4.2: the addr-spec as written. Only the fallback thread hash lowercases it.
-      const email = trimWhiteSpace((item.address ?? "").replace(/[\r\n]+/g, ""));
-      if (!email) continue;
-      const name = (item.name ?? "").replace(/[\r\n]+/g, "").trim();
-      out.push({ name: name || null, email });
-      if (out.length >= MAX_ADDRESSES) return out;
-    }
+  for (const entry of addressEntries(value)) {
+    const address = entryAddress(entry, warnings);
+    if (!isMailbox(address.email)) continue;
+    out.push(address);
+    if (out.length >= MAX_ADDRESSES) break;
   }
   return out;
-}
-
-/** Split an address list on top-level "," and ";", dropping group display names ("Team:"). */
-function splitAddressList(value: string): string[] {
-  const chunks: string[] = [];
-  let current = "";
-  let quoted = false;
-  let comment = 0;
-  let angle = false;
-  for (let i = 0; i < value.length; i++) {
-    const ch = value[i]!;
-    if (quoted) {
-      current += ch;
-      if (ch === "\\" && i + 1 < value.length) current += value[++i];
-      else if (ch === '"') quoted = false;
-      continue;
-    }
-    if (comment) {
-      current += ch;
-      if (ch === "\\" && i + 1 < value.length) current += value[++i];
-      else if (ch === "(") comment++;
-      else if (ch === ")") comment--;
-      continue;
-    }
-    if (ch === '"') quoted = true;
-    else if (ch === "(") comment = 1;
-    else if (ch === "<") angle = true;
-    else if (ch === ">") angle = false;
-    else if (!angle && (ch === "," || ch === ";")) {
-      if (current.trim()) chunks.push(current);
-      current = "";
-      if (chunks.length >= MAX_ADDRESSES) return chunks;
-      continue;
-    } else if (!angle && ch === ":") {
-      current = ""; // a group's display name
-      continue;
-    }
-    current += ch;
-  }
-  if (current.trim()) chunks.push(current);
-  return chunks;
 }
 
 function autoSubmitted(value: string | null): string | null {

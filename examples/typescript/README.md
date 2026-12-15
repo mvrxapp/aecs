@@ -13,10 +13,9 @@ The package is MIT licensed and is not published to npm. Build it from this repo
 `parse(source, options?)` turns one RFC 5322 message into a `NormalizedEmail` with a
 `forAI()` render method. `source` is a string, `ArrayBuffer`, `Uint8Array`,
 `ReadableStream<Uint8Array>`, or anything with a `raw` stream, such as a Cloudflare
-`ForwardableEmailMessage`. MIME parsing, body selection, charset decoding and HTML rendering
-are this package's own code, written against AECS-1. Its one runtime dependency,
-[postal-mime](https://github.com/postalsys/postal-mime), is used only for its address-list
-parser (`To`, `Cc`, `Bcc`, `Reply-To`, `Sender`). There are no infrastructure dependencies.
+`ForwardableEmailMessage`. MIME parsing, address parsing, body selection, charset decoding and
+HTML rendering are this package's own code, written against AECS-1. There are no
+infrastructure dependencies.
 
 ```typescript
 import { parse } from "@mvrx/aecs";

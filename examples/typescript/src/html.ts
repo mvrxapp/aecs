@@ -5,10 +5,14 @@
  * Content of head, title, style, script and template, comments, elements with the hidden
  * attribute and elements hidden by inline style (display:none, visibility:hidden,
  * font-size:0, opacity:0) is left out. `hidden` reports whether visible-looking text was
- * dropped because it was hidden, so the caller can add `hidden-content`.
+ * dropped because it was hidden, so the caller can add `hidden-content`; `truncated` reports
+ * that rendering stopped at MAX_HTML_DEPTH, so the caller can add `body-truncated`.
  */
 
-/** Deepest element nesting tracked. Content nested deeper is not rendered and counts as hidden. */
+/**
+ * Deepest element nesting tracked. Rendering stops at an element nested deeper: the rest of
+ * the document is left out and the result is marked truncated (a limit, not hidden content).
+ */
 export const MAX_HTML_DEPTH = 512;
 
 const SKIP = new Set(["head", "title", "style", "script", "template"]);
@@ -34,9 +38,6 @@ const IMPLICIT_CLOSE: Record<string, [Set<string>, Set<string>]> = {
   th: [new Set(["td", "th"]), new Set(["tr", "table"])],
   option: [new Set(["option"]), new Set(["select"])],
 };
-const HIDDEN_STYLE =
-  /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:\.0+)?(?:[a-z%]+)?|opacity\s*:\s*0(?:\.0+)?%?)\s*(?:!\s*important\s*)?(?=;|$)/i;
-
 type Attributes = Array<[string, string]>;
 
 interface Open {
@@ -50,6 +51,8 @@ class Renderer {
   private open = new Map<string, number>();
   private hiddenDepth = 0;
   hiddenText = false;
+  /** Rendering stopped at MAX_HTML_DEPTH. */
+  truncated = false;
   private lines: string[] = [];
   private current: string[] = [];
   private quoteDepth = 0;
@@ -155,7 +158,7 @@ class Renderer {
       if (
         visible &&
         /^https?:\/\//i.test(href) &&
-        visible.replace(/\/+$/, "") !== href.replace(/\/+$/, "") &&
+        trimTrailingSlashes(visible) !== trimTrailingSlashes(href) &&
         !this.hiddenDepth
       ) {
         this.write(` <${href}>`);
@@ -180,8 +183,9 @@ class Renderer {
       return;
     }
     if (this.stack.length >= MAX_HTML_DEPTH) {
-      // Too deep to track: nothing after this point is rendered, and it counts as hidden.
+      // Too deep to track: nothing after this point is rendered. That is a body limit.
       this.overflow = true;
+      this.truncated = true;
       return;
     }
     if (hides) this.hiddenDepth += 1;
@@ -197,10 +201,7 @@ class Renderer {
   }
 
   data(text: string): void {
-    if (this.overflow) {
-      if (text.trim()) this.hiddenText = true;
-      return;
-    }
+    if (this.overflow) return;
     if (this.hiddenDepth) {
       let inSkip = false;
       for (const name of SKIP) if (this.open.get(name)) inSkip = true;
@@ -234,13 +235,73 @@ class Renderer {
 }
 
 function isHidden(attrs: Attributes): boolean {
-  return attrs.some(([name, value]) => name === "hidden" || (name === "style" && HIDDEN_STYLE.test(value)));
+  return attrs.some(([name, value]) => name === "hidden" || (name === "style" && hiddenByStyle(value)));
+}
+
+/**
+ * True when an inline style hides its element (AECS-1 §4.3.3). CSS comments are removed first
+ * (`/*` to the next `*\/`, or to the end), so `/**\/display:none` and `display:none/* x *\/`
+ * match. The rest is split into declarations on `;`, each at its first `:`; the name and the
+ * value are trimmed of ASCII whitespace, and a trailing `!important` is removed from the value.
+ * A scan and plain comparisons, so linear in the attribute.
+ */
+export function hiddenByStyle(style: string): boolean {
+  for (const declaration of stripCssComments(style).split(";")) {
+    const colon = declaration.indexOf(":");
+    if (colon < 0) continue;
+    const name = trimAscii(declaration.slice(0, colon)).toLowerCase();
+    let value = trimAscii(declaration.slice(colon + 1)).toLowerCase();
+    if (value.endsWith("!important")) value = trimAscii(value.slice(0, -"!important".length));
+    if (name === "display" && value === "none") return true;
+    if (name === "visibility" && value === "hidden") return true;
+    if (name === "font-size" && FONT_SIZE_ZERO.test(value)) return true;
+    if (name === "opacity" && OPACITY_ZERO.test(value)) return true;
+  }
+  return false;
+}
+
+/** Zero with any unit (SHOULD). Anchored, no nested quantifiers: linear. */
+const FONT_SIZE_ZERO = /^0(?:\.0+)?[a-z%]*$/;
+const OPACITY_ZERO = /^0(?:\.0+)?%?$/;
+
+/** Remove CSS comments; an unterminated comment runs to the end. */
+export function stripCssComments(style: string): string {
+  let out = "";
+  let pos = 0;
+  for (;;) {
+    const open = style.indexOf("/*", pos);
+    if (open < 0) return out + style.slice(pos);
+    out += style.slice(pos, open);
+    const close = style.indexOf("*/", open + 2);
+    if (close < 0) return out;
+    pos = close + 2;
+  }
+}
+
+/** Trim ASCII whitespace (tab, LF, FF, CR, space) from both ends. */
+function trimAscii(value: string): string {
+  const blank = (ch: string | undefined) => ch === " " || ch === "\t" || ch === "\n" || ch === "\f" || ch === "\r";
+  let from = 0;
+  let to = value.length;
+  while (from < to && blank(value[from])) from++;
+  while (to > from && blank(value[to - 1])) to--;
+  return value.slice(from, to);
+}
+
+/** `value` without trailing slashes. A scan: `/\/+$/` is quadratic on many slash runs. */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end--;
+  return value.slice(0, end);
 }
 
 const NAME_CHAR = /[^\s/>]/;
 
-/** Render HTML as text. Returns the text and whether hidden content was dropped. Never throws. */
-export function renderHtml(html: string): { text: string; hidden: boolean } {
+/**
+ * Render HTML as text. Returns the text, whether hidden content was dropped and whether
+ * rendering stopped at MAX_HTML_DEPTH. Never throws.
+ */
+export function renderHtml(html: string): { text: string; hidden: boolean; truncated: boolean } {
   const renderer = new Renderer();
   const length = html.length;
   let i = 0;
@@ -297,7 +358,7 @@ export function renderHtml(html: string): { text: string; hidden: boolean } {
     }
   }
   flushText(length);
-  return { text: renderer.finish(), hidden: renderer.hiddenText };
+  return { text: renderer.finish(), hidden: renderer.hiddenText, truncated: renderer.truncated };
 }
 
 function findClosingTag(html: string, tag: string, from: number): number {
