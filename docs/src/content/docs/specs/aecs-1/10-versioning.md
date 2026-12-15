@@ -9,6 +9,8 @@ AECS-1 follows semantic versioning (`MAJOR.MINOR.PATCH`):
 - A MINOR release MAY add optional fields and MAY tighten requirements on any other field. For `messageId`, `threadId`, `metadata.date` and `metadata.timestamp` it MAY only narrow: where the previous version allowed more than one result for an input (an undefined case, a SHOULD or a MAY), it MAY require one of them. It MUST NOT change any of the four for an input where the previous version required exactly one result. Every narrowing MUST be listed in [§8.1](/aecs/specs/aecs-1/10-versioning/#81-release-history).
 - Any other change requires a new MAJOR version.
 
+The cut tags of [§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html) are reserved for refinement: a later MINOR version MAY model one of those constructs in place of cutting at it. That changes `content.text`, `clean`, `forAI` and `segments` only for an HTML leaf that contains a cut tag, and such a leaf always carries `hidden-content`.
+
 `processing.specVersion` records MAJOR.MINOR (for example `"1.2"`).
 
 **Referenced snapshots.** This version follows the WHATWG HTML Standard as of commit [`f63f8faa86838bae5fc2cc168a12023c89733354`](https://github.com/whatwg/html/tree/f63f8faa86838bae5fc2cc168a12023c89733354) (2026-12-14) and the WHATWG Encoding Standard, its label table and its index files, as of commit [`45c90d7e46727d282aaf7794fbae60973831749b`](https://github.com/whatwg/encoding/tree/45c90d7e46727d282aaf7794fbae60973831749b) (2026-12-10). A later version of this document can move to a newer snapshot, and lists any result that changes as a narrowing or as a MAJOR change under the rules above.

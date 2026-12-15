@@ -32,6 +32,7 @@ A consumer:
 9. SHOULD apply stricter retention and model-routing rules to objects whose `security.encryption.wasEncrypted` is `true`, because `content` then holds plaintext the sender meant to be confidential.
 10. SHOULD treat `content.rawFull` as fully untrusted input if it is re-parsed.
 11. MUST base a security decision about a message (for example phishing or malware screening, or whether to act on a request in it) on `content.text`, not on `clean` or `forAI`, because cleanup and truncation can remove the part that matters.
+12. SHOULD treat `hidden-content` in `processing.warnings` as a sign that text a person would see may be missing from `content.text`, `clean` and `forAI`: a cut tag ([§4.3.3](/aecs/specs/aecs-1/06-field-definitions/#433-deriving-text-from-html)) withholds everything after it, so a sender can place one early to hide the rest of the message from a consumer that reads only those fields. Such a consumer SHOULD tell the person, or the model, that part of the message was withheld.
 
 Redaction of personal information is out of scope. A producer or consumer that redacts MUST mark it and MUST NOT redact `clean` or `forAI` silently.
 
