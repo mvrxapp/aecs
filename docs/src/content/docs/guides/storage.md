@@ -5,26 +5,26 @@ title: "Storing NormalizedEmail: Storage and Indexing Guide"
 
 > Non-normative guide. Until AECS-1 1.2 this text was AECS-1 Appendix C. It is advice for one common way to store `NormalizedEmail`; nothing here is required by AECS-1, and the specification's own data rules (identity scope in §4.1, `position` in §4.4, timestamps in §6) win wherever this guide differs.
 
-Conformance ([§10](/aecs/specs/aecs-1/12-conformance/)) does not depend on it. It describes how to
+Conformance ([§10](/aecs-1/specs/aecs-1/12-conformance/)) does not depend on it. It describes how to
 store `NormalizedEmail` objects so that the common reads — a thread for an LLM, an inbox page,
 mail with one person — touch only small, indexed rows. It applies to any database. Worked
 schemas for SQLite / Cloudflare D1, PostgreSQL, MySQL, MongoDB and DynamoDB are in the
-repository's [`examples/storage/`](https://github.com/mvrxapp/aecs/tree/main/examples/storage) directory.
+repository's [`examples/storage/`](https://github.com/owenob1/aecs-1/tree/main/examples/storage) directory.
 
 ## 1. Split by Access Pattern
 
-A `NormalizedEmail` holds the same body up to six times ([§4.3](/aecs/specs/aecs-1/06-field-definitions/#43-content)). Storing every level in
+A `NormalizedEmail` holds the same body up to six times ([§4.3](/aecs-1/specs/aecs-1/06-field-definitions/#43-content)). Storing every level in
 one row makes every list query read megabytes it does not use. Store each field in the tier
 that matches how often it is read:
 
 | Tier | Holds | Read when | Typical size |
 |---|---|---|---|
 | **Hot** — message row | `messageId`, `threadId`, `metadata.*` (sender, subject, dates), `thread.inReplyTo`, `content.forAI`, attachment count, `processing.specVersion`, `processing.cleanFallback`, a pointer to cold storage | Every list, thread and LLM-context query | A few KB; bounded by `forAIMaxChars` |
-| **Warm** — body row | `content.text`, `content.clean` | One message is opened, or `forAI` is not enough ([§4.3](/aecs/specs/aecs-1/06-field-definitions/#43-content)) | Up to the body size |
+| **Warm** — body row | `content.text`, `content.clean` | One message is opened, or `forAI` is not enough ([§4.3](/aecs-1/specs/aecs-1/06-field-definitions/#43-content)) | Up to the body size |
 | **Cold** — object storage | `content.rawFull`, `content.html`, attachment bytes | Re-parsing, rendering, download | Unbounded |
 | **Derived** — side tables | One row per participant, per `References` entry, per attachment; one row per thread | Participant search, reply lookup, conversation list | Tens of bytes each |
 
-`content.raw` need not be stored: it can be regenerated from `rawFull` ([§4.3](/aecs/specs/aecs-1/06-field-definitions/#43-content)), and `text` covers the
+`content.raw` need not be stored: it can be regenerated from `rawFull` ([§4.3](/aecs-1/specs/aecs-1/06-field-definitions/#43-content)), and `text` covers the
 same need for most readers.
 
 ## 2. Keys and Sort Order
@@ -40,8 +40,8 @@ same need for most readers.
   as ordinary columns for display and export. To look a message up by Message-ID, hash it
   first.
 - **Never store `thread.position`.** It changes whenever an earlier-dated message arrives
-  ([§4.4](/aecs/specs/aecs-1/06-field-definitions/#44-thread)). Compute it at read time from the sort order.
-- **Sort by a non-null timestamp.** `metadata.timestamp` can be `null` ([§6](/aecs/specs/aecs-1/08-timestamps/)). Store a separate sort
+  ([§4.4](/aecs-1/specs/aecs-1/06-field-definitions/#44-thread)). Compute it at read time from the sort order.
+- **Sort by a non-null timestamp.** `metadata.timestamp` can be `null` ([§6](/aecs-1/specs/aecs-1/08-timestamps/)). Store a separate sort
   key that falls back to `processing.processedAt`, and keep the true `metadata.date` (which
   may be `null`) in its own column. Break ties with the message key so every ordering is
   total and pagination is stable.
@@ -74,7 +74,7 @@ metadata.
 - **Atomic per message.** Write the hot row, body row, side-table rows and thread summary in
   one transaction or batch.
 - **Record the spec version.** Store `processing.specVersion` in the hot row. When a later
-  AECS-1 version changes derived fields (for example 1.1.0's cleanup rules, [§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation)), find
+  AECS-1 version changes derived fields (for example 1.1.0's cleanup rules, [§4.3.1](/aecs-1/specs/aecs-1/06-field-definitions/#431-content-preservation)), find
   rows with an older version and re-parse them from `rawFull`. This is the main reason to
   keep `rawFull`.
 
@@ -90,7 +90,7 @@ metadata.
 
 ## 6. Security and Retention
 
-- Every stored field is untrusted input ([§7](/aecs/specs/aecs-1/09-security-considerations/)). Use parameterised queries, and never interpolate email
+- Every stored field is untrusted input ([§7](/aecs-1/specs/aecs-1/09-security-considerations/)). Use parameterised queries, and never interpolate email
   content into SQL, filter expressions or object keys. Hashed keys avoid the last case.
 - `metadata.bcc` reveals hidden recipients. Store it only where the mailbox owner is the
   sender, and exclude it from shared or multi-user views.

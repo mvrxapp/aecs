@@ -5,7 +5,7 @@ description: "How to structure NormalizedEmail data in a database for small payl
 
 AECS gives every email the same shape. That makes storage predictable: the same tables,
 keys and indexes work for every mailbox. This section turns
-the [storage and indexing guide](/aecs/guides/storage/) into
+the [storage and indexing guide](/aecs-1/guides/storage/) into
 ready-to-use schemas.
 
 :::caution[Status]
@@ -54,7 +54,7 @@ raw message sits in object storage for re-parsing.
 
 ## From `NormalizedEmail` to rows
 
-[`to-rows.mjs`](https://github.com/mvrxapp/aecs/blob/main/examples/storage/to-rows.mjs) maps a parsed email to exactly these rows and blobs. It has
+[`to-rows.mjs`](https://github.com/owenob1/aecs-1/blob/main/examples/storage/to-rows.mjs) maps a parsed email to exactly these rows and blobs. It has
 no dependencies and runs in Node 18+, Workers, Deno and browsers. It accepts any
 AECS-1-conformant object: only `messageId` and `threadId` are required, and omitted or
 `null` fields become empty arrays or `null` columns.
@@ -81,12 +81,12 @@ const rows = await toRows(email, { mailboxId: "user-123" });
 
 | Database | Guide | Example files |
 |---|---|---|
-| Cloudflare (D1 + R2 + Vectorize) | [Cloudflare](/aecs/storage/cloudflare/) | `sqlite.sql`, `sqlite-queries.sql`, `cloudflare-worker.ts` |
-| SQLite | [SQLite](/aecs/storage/sqlite/) | `sqlite.sql`, `sqlite-queries.sql` |
-| PostgreSQL | [PostgreSQL](/aecs/storage/postgresql/) | `postgresql.sql` |
-| MySQL | [MySQL](/aecs/storage/mysql/) | `mysql.sql` |
-| MongoDB | [MongoDB](/aecs/storage/mongodb/) | `mongodb.js` |
-| DynamoDB | [DynamoDB](/aecs/storage/dynamodb/) | `dynamodb.md` |
+| Cloudflare (D1 + R2 + Vectorize) | [Cloudflare](/aecs-1/storage/cloudflare/) | `sqlite.sql`, `sqlite-queries.sql`, `cloudflare-worker.ts` |
+| SQLite | [SQLite](/aecs-1/storage/sqlite/) | `sqlite.sql`, `sqlite-queries.sql` |
+| PostgreSQL | [PostgreSQL](/aecs-1/storage/postgresql/) | `postgresql.sql` |
+| MySQL | [MySQL](/aecs-1/storage/mysql/) | `mysql.sql` |
+| MongoDB | [MongoDB](/aecs-1/storage/mongodb/) | `mongodb.js` |
+| DynamoDB | [DynamoDB](/aecs-1/storage/dynamodb/) | `dynamodb.md` |
 
 The SQLite / D1 schema and every query in `sqlite-queries.sql` run in this repository's
 test suite, including a check that no read scans the messages table.

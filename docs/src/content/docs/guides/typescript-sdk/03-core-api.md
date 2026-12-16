@@ -91,20 +91,20 @@ interface Attachment {
 }
 ```
 
-`Attachment` is a TypeScript runtime type, not identical to AECS-1 [§4.5](/aecs/specs/aecs-1/06-field-definitions/#45-attachments)'s JSON `attachments[]`
+`Attachment` is a TypeScript runtime type, not identical to AECS-1 [§4.5](/aecs-1/specs/aecs-1/06-field-definitions/#45-attachments)'s JSON `attachments[]`
 element — it's a superset for SDK ergonomics. When a `NormalizedEmail` is serialized to the
 AECS-1 JSON wire form (stored, sent over the network, hashed, etc.), only the fields AECS-1
-[§4.5](/aecs/specs/aecs-1/06-field-definitions/#45-attachments) defines are part of that form: `id` (promoted into AECS-1 [§4.5](/aecs/specs/aecs-1/06-field-definitions/#45-attachments) as an optional field —
+[§4.5](/aecs-1/specs/aecs-1/06-field-definitions/#45-attachments) defines are part of that form: `id` (promoted into AECS-1 [§4.5](/aecs-1/specs/aecs-1/06-field-definitions/#45-attachments) as an optional field —
 see below), `filename`, `contentType`, `size`, `cid`. `content()` (a function — never
 JSON-serializable), `blobKey` (meaningful only relative to whichever `BlobStore` you
-configured), and `extractedText` (an SDK attachment-processing feature, [§9](/aecs/guides/typescript-sdk/09-attachment-handling/)) are SDK-runtime
+configured), and `extractedText` (an SDK attachment-processing feature, [§9](/aecs-1/guides/typescript-sdk/09-attachment-handling/)) are SDK-runtime
 fields that exist on the TypeScript object but are not part of the AECS-1 core schema. This
-keeps `Attachment.id` compliant with AECS-1 [§9](/aecs/specs/aecs-1/11-extensibility/)'s extensibility rule (custom fields MUST be
+keeps `Attachment.id` compliant with AECS-1 [§9](/aecs-1/specs/aecs-1/11-extensibility/)'s extensibility rule (custom fields MUST be
 `x_`-namespaced) without requiring `x_` prefixes on fields that are broadly useful enough to
 belong in the core spec, while fields that are genuinely SDK/backend-specific stay out of the
 wire format instead of being smuggled in unprefixed.
 
-The wire form itself is validated by [`specs/schema/normalized-email.schema.json`](https://github.com/mvrxapp/aecs/blob/main/specs/schema/normalized-email.schema.json)
+The wire form itself is validated by [`specs/schema/normalized-email.schema.json`](https://github.com/owenob1/aecs-1/blob/main/specs/schema/normalized-email.schema.json)
 (JSON Schema, draft 2020-12) — useful for confirming `d1Store`/`getThread`/`getMessage`
 output, or any other producer, actually matches AECS-1 before debugging further downstream.
 
@@ -251,10 +251,10 @@ function d1Store(db: D1Database, email: NormalizedEmail): Promise<void>
 ```
 
 **D1 schema created by `d1Init()`:** the tables in
-[`examples/storage/sqlite.sql`](https://github.com/mvrxapp/aecs/blob/main/examples/storage/sqlite.sql),
-which follow the [storage and indexing guide](/aecs/guides/storage/). `d1Store()` writes the rows
-produced by [`examples/storage/to-rows.mjs`](https://github.com/mvrxapp/aecs/blob/main/examples/storage/to-rows.mjs)
-with the statements in [`examples/storage/sqlite-queries.sql`](https://github.com/mvrxapp/aecs/blob/main/examples/storage/sqlite-queries.sql).
+[`examples/storage/sqlite.sql`](https://github.com/owenob1/aecs-1/blob/main/examples/storage/sqlite.sql),
+which follow the [storage and indexing guide](/aecs-1/guides/storage/). `d1Store()` writes the rows
+produced by [`examples/storage/to-rows.mjs`](https://github.com/owenob1/aecs-1/blob/main/examples/storage/to-rows.mjs)
+with the statements in [`examples/storage/sqlite-queries.sql`](https://github.com/owenob1/aecs-1/blob/main/examples/storage/sqlite-queries.sql).
 Both files are run by the example implementation's test suite.
 
 | Table | Tier | Holds |
@@ -270,9 +270,9 @@ Both files are run by the example implementation's test suite.
 
 Every table is keyed by `(mailbox_id, message_key)`, where `message_key` is the lowercase hex
 SHA-256 of `messageId` (`thread_key` likewise for `threadId`). `thread.position` has no
-column: per [§5.2](/aecs/guides/typescript-sdk/05-threading/#52-position), it is a property of a query result, not of a stored row, and
+column: per [§5.2](/aecs-1/guides/typescript-sdk/05-threading/#52-position), it is a property of a query result, not of a stored row, and
 `getThread()` computes it at read time. The `ts` sort column is `NOT NULL`; when
-`metadata.timestamp` is `null` (AECS-1 [§6](/aecs/specs/aecs-1/08-timestamps/)), `d1Store()` uses `processing.processedAt` for this column
+`metadata.timestamp` is `null` (AECS-1 [§6](/aecs-1/specs/aecs-1/08-timestamps/)), `d1Store()` uses `processing.processedAt` for this column
 only, and the true value stays in `date`.
 
 `d1Store()` is idempotent: the message insert is "insert if absent", and the thread
@@ -318,12 +318,12 @@ interface MessagePage {
 }
 ```
 
-All three functions return objects reconstructed from the [§3.7](/aecs/guides/typescript-sdk/03-core-api/#37-storage--d1init--d1store) schema — every AECS-1 field
+All three functions return objects reconstructed from the [§3.7](/aecs-1/guides/typescript-sdk/03-core-api/#37-storage--d1init--d1store) schema — every AECS-1 field
 is populated except `content.rawFull` and `content.html` (fetch them from your `BlobStore`
 at `<blob_prefix>raw.eml` and `<blob_prefix>body.html` if you need them). `listMessages()`
 reads only the hot `aecs_messages` row, so its results carry `content.forAI` but not
 `text`/`clean`; `getMessage()` and `getThread()` also read `aecs_bodies`. `thread.position` specifically: `getThread()` populates it (it has every
-message in the thread, per [§5.2](/aecs/guides/typescript-sdk/05-threading/#52-position)); `getMessage()` and `listMessages()` always return
+message in the thread, per [§5.2](/aecs-1/guides/typescript-sdk/05-threading/#52-position)); `getMessage()` and `listMessages()` always return
 `thread.position: null`, because a single-row lookup or an arbitrary page of messages from
 different threads doesn't have each message's siblings available to compute it against.
 

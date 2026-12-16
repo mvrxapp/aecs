@@ -397,4 +397,4 @@ Implements **AECS-1 1.1.0** and **AECS-SDK-1 0.4.0-draft**.
 
 ## 0.2.0 and earlier
 
-See the [git history](https://github.com/mvrxapp/aecs/commits/main).
+See the [git history](https://github.com/owenob1/aecs-1/commits/main).

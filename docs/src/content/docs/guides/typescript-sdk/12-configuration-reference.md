@@ -12,9 +12,9 @@ title: "12. Configuration Reference"
 | `cleaner` | `fn` | built-in | Custom quote/signature stripper. Receives the full `text`, quotes included |
 | `wrapper` | `ForAIWrapper` | none | Delimiter wrapper applied by `email.forAI()`; never stored in `content.forAI` |
 | `onAttachment` | `fn` | none | Callback per attachment during parse |
-| `attachmentsInForAI` | `boolean` | `false` | Append `att.extractedText` when rendering with `email.forAI()`; never stored in `content.forAI`. Something must set `extractedText` first, such as your `onAttachment` handler (the built-in processors in [§9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue) are roadmap) |
+| `attachmentsInForAI` | `boolean` | `false` | Append `att.extractedText` when rendering with `email.forAI()`; never stored in `content.forAI`. Something must set `extractedText` first, such as your `onAttachment` handler (the built-in processors in [§9.3](/aecs-1/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs-1/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue) are roadmap) |
 | `attachmentsForAIOptions` | `AttachmentsForAIOptions` | defaults | Per-attachment and total limits, wrapping and content-type filter for `attachmentsInForAI` |
-| `threadIdResolver` | `fn` | AECS-1 [§5](/aecs/specs/aecs-1/07-threading/) | Custom `threadId` calculation |
+| `threadIdResolver` | `fn` | AECS-1 [§5](/aecs-1/specs/aecs-1/07-threading/) | Custom `threadId` calculation |
 | `specVersion` | `string` | `"1.2"` | Stamp in `processing.specVersion` |
 
 ### 12.2 `ThreadForAIOptions`

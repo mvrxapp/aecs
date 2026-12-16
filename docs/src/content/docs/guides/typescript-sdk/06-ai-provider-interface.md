@@ -3,7 +3,7 @@ title: "6. AI Provider Interface"
 ---
 
 
-> **Status: Roadmap** for [§6.1](/aecs/guides/typescript-sdk/06-ai-provider-interface/#61-interface)–[6.2](/aecs/guides/typescript-sdk/06-ai-provider-interface/#62-pre-built-connectors) (text-generation connectors). [§6.3](/aecs/guides/typescript-sdk/06-ai-provider-interface/#63-decision-models-typed-answers) (decision models) is implemented.
+> **Status: Roadmap** for [§6.1](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#61-interface)–[6.2](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#62-pre-built-connectors) (text-generation connectors). [§6.3](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#63-decision-models-typed-answers) (decision models) is implemented.
 
 Every AI surface in the SDK accepts an `AiProvider`. The interface is a minimal common denominator that every major LLM satisfies.
 
@@ -106,9 +106,9 @@ const ai: AiProvider = {
 
 ### 6.3 Decision Models (Typed Answers)
 
-> **Status: Implemented** in `@mvrx/aecs/decisions` (also re-exported from `@mvrx/aecs`). This subsection is independent of the roadmap text-generation connectors in [§6.1](/aecs/guides/typescript-sdk/06-ai-provider-interface/#61-interface)–[6.2](/aecs/guides/typescript-sdk/06-ai-provider-interface/#62-pre-built-connectors).
+> **Status: Implemented** in `@mvrx/aecs/decisions` (also re-exported from `@mvrx/aecs`). This subsection is independent of the roadmap text-generation connectors in [§6.1](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#61-interface)–[6.2](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#62-pre-built-connectors).
 
-Decision models (also called *System One* models) do not generate text. They read a `state` and a map of typed questions, and return one typed answer per question with probabilities. This fits the classification and routing work in [§7](/aecs/guides/typescript-sdk/07-ai-tools-analysis/) and the rules engine ([§15](/aecs/guides/typescript-sdk/15-rules-engine/)): the answer can only be a value the caller defined, so nothing needs to be parsed out of free text.
+Decision models (also called *System One* models) do not generate text. They read a `state` and a map of typed questions, and return one typed answer per question with probabilities. This fits the classification and routing work in [§7](/aecs-1/guides/typescript-sdk/07-ai-tools-analysis/) and the rules engine ([§15](/aecs-1/guides/typescript-sdk/15-rules-engine/)): the answer can only be a value the caller defined, so nothing needs to be parsed out of free text.
 
 The SDK targets the System One wire format that TypeSafe Jev and Cloudflare Clef share:
 
@@ -177,7 +177,7 @@ A text model has no calibrated probability distribution. The adapter gives the c
 
 #### 6.3.3 Deciding About an Email
 
-`decideEmail()` builds `state` from a `NormalizedEmail`: `from`, `to`, `subject`, `date`, `body` and attachment names and types. `body` is `content.forAI`, which never carries a wrapper (AECS-1 §4.3.4); pass `wrapper` in the options to add untrusted-content markers ([§10](/aecs/guides/typescript-sdk/10-pluggable-wrappers-for-safe-llm-usage/)) ([§11.1](/aecs/guides/typescript-sdk/11-security-best-practices/#111-email-content-is-untrusted)).
+`decideEmail()` builds `state` from a `NormalizedEmail`: `from`, `to`, `subject`, `date`, `body` and attachment names and types. `body` is `content.forAI`, which never carries a wrapper (AECS-1 §4.3.4); pass `wrapper` in the options to add untrusted-content markers ([§10](/aecs-1/guides/typescript-sdk/10-pluggable-wrappers-for-safe-llm-usage/)) ([§11.1](/aecs-1/guides/typescript-sdk/11-security-best-practices/#111-email-content-is-untrusted)).
 
 ```typescript
 import { parse, wrappers } from "@mvrx/aecs";

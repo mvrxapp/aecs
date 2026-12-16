@@ -9,7 +9,7 @@ title: "2. Installation & Setup"
 in `examples/typescript/`:
 
 ```bash
-git clone https://github.com/mvrxapp/aecs.git
+git clone https://github.com/owenob1/aecs-1.git
 cd aecs
 pnpm install --frozen-lockfile
 pnpm build

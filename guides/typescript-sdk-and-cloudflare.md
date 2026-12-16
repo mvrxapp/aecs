@@ -17,14 +17,14 @@
 > `html` / `text` / `clean` / `forAI`), `EmailThread`, the built-in `forAI` wrappers
 > (`xml`, `markdown`, `block`), and lazy attachment metadata + `content()` loading
 > (including the basic `onAttachment` callback), and typed decision-model connectors
-> (Jev, Clef, and a text-LLM adapter, [§6.3](/aecs/guides/typescript-sdk/06-ai-provider-interface/#63-decision-models-typed-answers)).
+> (Jev, Clef, and a text-LLM adapter, [§6.3](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#63-decision-models-typed-answers)).
 >
 > **Roadmap — specified in this document but not yet implemented:** D1 storage
-> (`d1Init`/`d1Store`/query API, [§3.7](/aecs/guides/typescript-sdk/03-core-api/#37-storage--d1init--d1store)–[3.8](/aecs/guides/typescript-sdk/03-core-api/#38-query-api)), `EmailTransport` implementations and
-> `sendEmail()` ([§3.5](/aecs/guides/typescript-sdk/03-core-api/#35-emailtransport)–[3.6](/aecs/guides/typescript-sdk/03-core-api/#36-sendemailmessage-transport)), text-generation AI provider connectors ([§6.1](/aecs/guides/typescript-sdk/06-ai-provider-interface/#61-interface)–[6.2](/aecs/guides/typescript-sdk/06-ai-provider-interface/#62-pre-built-connectors)), deterministic and
-> AI-powered analysis tools ([§7](/aecs/guides/typescript-sdk/07-ai-tools-analysis/)), AI compose ([§8](/aecs/guides/typescript-sdk/08-ai-compose-writing-surfaces/)), attachment processors and the
-> attachment-to-LLM aggregation helpers ([§9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue)), the rules engine ([§15](/aecs/guides/typescript-sdk/15-rules-engine/)), the
-> real-time `UserRelay`/SSE relay ([§16](/aecs/guides/typescript-sdk/16-real-time-events-userrelay/)), and MCP or hosted-service surfaces. These
+> (`d1Init`/`d1Store`/query API, [§3.7](/aecs-1/guides/typescript-sdk/03-core-api/#37-storage--d1init--d1store)–[3.8](/aecs-1/guides/typescript-sdk/03-core-api/#38-query-api)), `EmailTransport` implementations and
+> `sendEmail()` ([§3.5](/aecs-1/guides/typescript-sdk/03-core-api/#35-emailtransport)–[3.6](/aecs-1/guides/typescript-sdk/03-core-api/#36-sendemailmessage-transport)), text-generation AI provider connectors ([§6.1](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#61-interface)–[6.2](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#62-pre-built-connectors)), deterministic and
+> AI-powered analysis tools ([§7](/aecs-1/guides/typescript-sdk/07-ai-tools-analysis/)), AI compose ([§8](/aecs-1/guides/typescript-sdk/08-ai-compose-writing-surfaces/)), attachment processors and the
+> attachment-to-LLM aggregation helpers ([§9.3](/aecs-1/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs-1/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue)), the rules engine ([§15](/aecs-1/guides/typescript-sdk/15-rules-engine/)), the
+> real-time `UserRelay`/SSE relay ([§16](/aecs-1/guides/typescript-sdk/16-real-time-events-userrelay/)), and MCP or hosted-service surfaces. These
 > MUST be implemented through the public SDK surface described here rather than
 > bypassed in commercial code once built. Sections below that specify a roadmap
 > module carry a `Status: Roadmap` banner.
@@ -54,7 +54,7 @@ The AECS SDK (`@mvrx/aecs`) is an example TypeScript implementation of AECS-1. I
 in `examples/typescript/`:
 
 ```bash
-git clone https://github.com/mvrxapp/aecs.git
+git clone https://github.com/owenob1/aecs-1.git
 cd aecs
 pnpm install --frozen-lockfile
 pnpm build
@@ -245,15 +245,15 @@ interface Attachment {
 }
 ```
 
-`Attachment` is a TypeScript runtime type, not identical to AECS-1 [§4.5](/aecs/specs/aecs-1/06-field-definitions/#45-attachments)'s JSON `attachments[]`
+`Attachment` is a TypeScript runtime type, not identical to AECS-1 [§4.5](/aecs-1/specs/aecs-1/06-field-definitions/#45-attachments)'s JSON `attachments[]`
 element — it's a superset for SDK ergonomics. When a `NormalizedEmail` is serialized to the
 AECS-1 JSON wire form (stored, sent over the network, hashed, etc.), only the fields AECS-1
-[§4.5](/aecs/specs/aecs-1/06-field-definitions/#45-attachments) defines are part of that form: `id` (promoted into AECS-1 [§4.5](/aecs/specs/aecs-1/06-field-definitions/#45-attachments) as an optional field —
+[§4.5](/aecs-1/specs/aecs-1/06-field-definitions/#45-attachments) defines are part of that form: `id` (promoted into AECS-1 [§4.5](/aecs-1/specs/aecs-1/06-field-definitions/#45-attachments) as an optional field —
 see below), `filename`, `contentType`, `size`, `cid`. `content()` (a function — never
 JSON-serializable), `blobKey` (meaningful only relative to whichever `BlobStore` you
-configured), and `extractedText` (an SDK attachment-processing feature, [§9](/aecs/guides/typescript-sdk/09-attachment-handling/)) are SDK-runtime
+configured), and `extractedText` (an SDK attachment-processing feature, [§9](/aecs-1/guides/typescript-sdk/09-attachment-handling/)) are SDK-runtime
 fields that exist on the TypeScript object but are not part of the AECS-1 core schema. This
-keeps `Attachment.id` compliant with AECS-1 [§9](/aecs/specs/aecs-1/11-extensibility/)'s extensibility rule (custom fields MUST be
+keeps `Attachment.id` compliant with AECS-1 [§9](/aecs-1/specs/aecs-1/11-extensibility/)'s extensibility rule (custom fields MUST be
 `x_`-namespaced) without requiring `x_` prefixes on fields that are broadly useful enough to
 belong in the core spec, while fields that are genuinely SDK/backend-specific stay out of the
 wire format instead of being smuggled in unprefixed.
@@ -405,10 +405,10 @@ function d1Store(db: D1Database, email: NormalizedEmail): Promise<void>
 ```
 
 **D1 schema created by `d1Init()`:** the tables in
-[`examples/storage/sqlite.sql`](https://github.com/mvrxapp/aecs/blob/main/examples/storage/sqlite.sql),
-which follow the [storage and indexing guide](/aecs/guides/storage/). `d1Store()` writes the rows
-produced by [`examples/storage/to-rows.mjs`](https://github.com/mvrxapp/aecs/blob/main/examples/storage/to-rows.mjs)
-with the statements in [`examples/storage/sqlite-queries.sql`](https://github.com/mvrxapp/aecs/blob/main/examples/storage/sqlite-queries.sql).
+[`examples/storage/sqlite.sql`](https://github.com/owenob1/aecs-1/blob/main/examples/storage/sqlite.sql),
+which follow the [storage and indexing guide](/aecs-1/guides/storage/). `d1Store()` writes the rows
+produced by [`examples/storage/to-rows.mjs`](https://github.com/owenob1/aecs-1/blob/main/examples/storage/to-rows.mjs)
+with the statements in [`examples/storage/sqlite-queries.sql`](https://github.com/owenob1/aecs-1/blob/main/examples/storage/sqlite-queries.sql).
 Both files are run by the example implementation's test suite.
 
 | Table | Tier | Holds |
@@ -424,9 +424,9 @@ Both files are run by the example implementation's test suite.
 
 Every table is keyed by `(mailbox_id, message_key)`, where `message_key` is the lowercase hex
 SHA-256 of `messageId` (`thread_key` likewise for `threadId`). `thread.position` has no
-column: per [§5.2](/aecs/guides/typescript-sdk/05-threading/#52-position), it is a property of a query result, not of a stored row, and
+column: per [§5.2](/aecs-1/guides/typescript-sdk/05-threading/#52-position), it is a property of a query result, not of a stored row, and
 `getThread()` computes it at read time. The `ts` sort column is `NOT NULL`; when
-`metadata.timestamp` is `null` (AECS-1 [§6](/aecs/specs/aecs-1/08-timestamps/)), `d1Store()` uses `processing.processedAt` for this column
+`metadata.timestamp` is `null` (AECS-1 [§6](/aecs-1/specs/aecs-1/08-timestamps/)), `d1Store()` uses `processing.processedAt` for this column
 only, and the true value stays in `date`.
 
 `d1Store()` is idempotent: the message insert is "insert if absent", and the thread
@@ -472,12 +472,12 @@ interface MessagePage {
 }
 ```
 
-All three functions return objects reconstructed from the [§3.7](/aecs/guides/typescript-sdk/03-core-api/#37-storage--d1init--d1store) schema — every AECS-1 field
+All three functions return objects reconstructed from the [§3.7](/aecs-1/guides/typescript-sdk/03-core-api/#37-storage--d1init--d1store) schema — every AECS-1 field
 is populated except `content.rawFull` and `content.html` (fetch them from your `BlobStore`
 at `<blob_prefix>raw.eml` and `<blob_prefix>body.html` if you need them). `listMessages()`
 reads only the hot `aecs_messages` row, so its results carry `content.forAI` but not
 `text`/`clean`; `getMessage()` and `getThread()` also read `aecs_bodies`. `thread.position` specifically: `getThread()` populates it (it has every
-message in the thread, per [§5.2](/aecs/guides/typescript-sdk/05-threading/#52-position)); `getMessage()` and `listMessages()` always return
+message in the thread, per [§5.2](/aecs-1/guides/typescript-sdk/05-threading/#52-position)); `getMessage()` and `listMessages()` always return
 `thread.position: null`, because a single-row lookup or an arbitrary page of messages from
 different threads doesn't have each message's siblings available to compute it against.
 
@@ -507,10 +507,10 @@ rawFull  →  raw  →  text  →  clean  →  forAI
 | `raw` | Latest body only: headers removed, quoted history present, transfer encoding decoded. Deprecated in AECS-1 1.2. |
 | `html` | HTML part of latest content. `null` for plain-text messages. |
 | `text` | Plain text of latest content. Derived from `html` if no plain-text part. |
-| `clean` | `text` with quoted reply history and email signatures removed. Authored lines are never removed ([AECS-1 §4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation)). |
+| `clean` | `text` with quoted reply history and email signatures removed. Authored lines are never removed ([AECS-1 §4.3.1](/aecs-1/specs/aecs-1/06-field-definitions/#431-content-preservation)). |
 | `forAI` | Derived only from `clean`: whitespace normalised, invisible characters removed, bounded to `forAIMaxChars` code points. A cut keeps the start and the end and sets `processing.forAITruncated`. Never carries a wrapper or attachment text; `email.forAI()` adds those when rendering. |
 
-The default cleaner follows the content-preservation rules in [AECS-1 §4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation):
+The default cleaner follows the content-preservation rules in [AECS-1 §4.3.1](/aecs-1/specs/aecs-1/06-field-definitions/#431-content-preservation):
 
 - **Quoted lines** (`>` prefix) and **attribution lines** (`On [date] … wrote:`, including a version wrapped onto two lines) are removed only after the sender's last authored line. Bottom-posted and inline answers are kept.
 - **Context:** up to 3 quoted lines directly above each authored line are kept, so "No." keeps its question. Longer quotes are cut down, with a `> [N quoted lines omitted]` marker.
@@ -541,22 +541,22 @@ const email = await parse(message, {
                              each part NFC, UTF-8 encoded, lowercase hex               threadIdSource "fallback"
 ```
 
-Angle brackets stripped. Whitespace trimmed. "Valid" has a precise definition (AECS-1 [§5.1](/aecs/specs/aecs-1/07-threading/#51-validity-of-a-message-id))
+Angle brackets stripped. Whitespace trimmed. "Valid" has a precise definition (AECS-1 [§5.1](/aecs-1/specs/aecs-1/07-threading/#51-validity-of-a-message-id))
 — not every list entry counts, and validity gates whether rule 4 fires at all. Result is
 always stable regardless of processing order.
 
 ### 5.2 Position
 
-`thread.position` is `number | null` (AECS-1 [§4.4](/aecs/specs/aecs-1/06-field-definitions/#44-thread)) — it can't be computed from one message
+`thread.position` is `number | null` (AECS-1 [§4.4](/aecs-1/specs/aecs-1/06-field-definitions/#44-thread)) — it can't be computed from one message
 in isolation, so:
 
 - `parse()` always sets `thread.position` to `null` — a single incoming message has no view
   of the rest of its thread.
-- `getMessage()` (single-row lookup, [§3.8](/aecs/guides/typescript-sdk/03-core-api/#38-query-api)) also returns `thread.position: null` for the same
+- `getMessage()` (single-row lookup, [§3.8](/aecs-1/guides/typescript-sdk/03-core-api/#38-query-api)) also returns `thread.position: null` for the same
   reason — it doesn't load sibling messages.
 - `getThread()` and `EmailThread.from()` are the only two operations that populate it,
   because both have the full set of messages in a thread available. Both compute it
-  identically: sort ascending by `metadata.timestamp` (not receipt order — see AECS-1 [§4.4](/aecs/specs/aecs-1/06-field-definitions/#44-thread)),
+  identically: sort ascending by `metadata.timestamp` (not receipt order — see AECS-1 [§4.4](/aecs-1/specs/aecs-1/06-field-definitions/#44-thread)),
   then assign `position = 0, 1, 2, ...` by that sorted order.
 
 ```typescript
@@ -581,7 +581,7 @@ const email = await parse(message, {
 
 ## 6. AI Provider Interface
 
-> **Status: Roadmap** for [§6.1](/aecs/guides/typescript-sdk/06-ai-provider-interface/#61-interface)–[6.2](/aecs/guides/typescript-sdk/06-ai-provider-interface/#62-pre-built-connectors) (text-generation connectors). [§6.3](/aecs/guides/typescript-sdk/06-ai-provider-interface/#63-decision-models-typed-answers) (decision models) is implemented.
+> **Status: Roadmap** for [§6.1](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#61-interface)–[6.2](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#62-pre-built-connectors) (text-generation connectors). [§6.3](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#63-decision-models-typed-answers) (decision models) is implemented.
 
 Every AI surface in the SDK accepts an `AiProvider`. The interface is a minimal common denominator that every major LLM satisfies.
 
@@ -684,9 +684,9 @@ const ai: AiProvider = {
 
 ### 6.3 Decision Models (Typed Answers)
 
-> **Status: Implemented** in `@mvrx/aecs/decisions` (also re-exported from `@mvrx/aecs`). This subsection is independent of the roadmap text-generation connectors in [§6.1](/aecs/guides/typescript-sdk/06-ai-provider-interface/#61-interface)–[6.2](/aecs/guides/typescript-sdk/06-ai-provider-interface/#62-pre-built-connectors).
+> **Status: Implemented** in `@mvrx/aecs/decisions` (also re-exported from `@mvrx/aecs`). This subsection is independent of the roadmap text-generation connectors in [§6.1](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#61-interface)–[6.2](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#62-pre-built-connectors).
 
-Decision models (also called *System One* models) do not generate text. They read a `state` and a map of typed questions, and return one typed answer per question with probabilities. This fits the classification and routing work in [§7](/aecs/guides/typescript-sdk/07-ai-tools-analysis/) and the rules engine ([§15](/aecs/guides/typescript-sdk/15-rules-engine/)): the answer can only be a value the caller defined, so nothing needs to be parsed out of free text.
+Decision models (also called *System One* models) do not generate text. They read a `state` and a map of typed questions, and return one typed answer per question with probabilities. This fits the classification and routing work in [§7](/aecs-1/guides/typescript-sdk/07-ai-tools-analysis/) and the rules engine ([§15](/aecs-1/guides/typescript-sdk/15-rules-engine/)): the answer can only be a value the caller defined, so nothing needs to be parsed out of free text.
 
 The SDK targets the System One wire format that TypeSafe Jev and Cloudflare Clef share:
 
@@ -755,7 +755,7 @@ A text model has no calibrated probability distribution. The adapter gives the c
 
 #### 6.3.3 Deciding About an Email
 
-`decideEmail()` builds `state` from a `NormalizedEmail`: `from`, `to`, `subject`, `date`, `body` and attachment names and types. `body` is `content.forAI`, which never carries a wrapper (AECS-1 §4.3.4); pass `wrapper` in the options to add untrusted-content markers ([§10](/aecs/guides/typescript-sdk/10-pluggable-wrappers-for-safe-llm-usage/)) ([§11.1](/aecs/guides/typescript-sdk/11-security-best-practices/#111-email-content-is-untrusted)).
+`decideEmail()` builds `state` from a `NormalizedEmail`: `from`, `to`, `subject`, `date`, `body` and attachment names and types. `body` is `content.forAI`, which never carries a wrapper (AECS-1 §4.3.4); pass `wrapper` in the options to add untrusted-content markers ([§10](/aecs-1/guides/typescript-sdk/10-pluggable-wrappers-for-safe-llm-usage/)) ([§11.1](/aecs-1/guides/typescript-sdk/11-security-best-practices/#111-email-content-is-untrusted)).
 
 ```typescript
 import { parse, wrappers } from "@mvrx/aecs";
@@ -1045,7 +1045,7 @@ const email = await parse(message, {
 
 ### 9.3 Built-in CF Processor — Store to R2
 
-> **Status: Roadmap.** This section specifies a planned module; it is not yet implemented in `@mvrx/aecs`. (Sections [9.1](/aecs/guides/typescript-sdk/09-attachment-handling/#91-lazy-content-loading)–[9.2](/aecs/guides/typescript-sdk/09-attachment-handling/#92-attachmenthandler) above — lazy `content()` loading and the `onAttachment` callback — are implemented today; [9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue) below describe the planned attachment-processor pipeline.)
+> **Status: Roadmap.** This section specifies a planned module; it is not yet implemented in `@mvrx/aecs`. (Sections [9.1](/aecs-1/guides/typescript-sdk/09-attachment-handling/#91-lazy-content-loading)–[9.2](/aecs-1/guides/typescript-sdk/09-attachment-handling/#92-attachmenthandler) above — lazy `content()` loading and the `onAttachment` callback — are implemented today; [9.3](/aecs-1/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs-1/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue) below describe the planned attachment-processor pipeline.)
 
 ```typescript
 import { processors } from "@mvrx/aecs/attachments";
@@ -1355,7 +1355,7 @@ const prompt = thread.forAI({
 ## 11. Security & Best Practices
 
 > See also [AECS-1 §7 (Security Considerations)](../specs/AECS-1-ai-email-consumption.md#7-security-considerations),
-> which this section's practices build on. In particular, AECS-1 [§7](/aecs/specs/aecs-1/09-security-considerations/) notes that
+> which this section's practices build on. In particular, AECS-1 [§7](/aecs-1/specs/aecs-1/09-security-considerations/) notes that
 > `content.html` is live, attacker-influenced markup — not just an LLM-injection
 > vector — and carries an SSRF and email tracking-pixel risk for any consumer that
 > renders it directly or eagerly fetches URLs found in it; and that `content.forAI`
@@ -1383,7 +1383,7 @@ const response = await ai.run(model, [
 
 Always use `content.forAI` as LLM input. `rawFull` contains headers, MIME boundaries, base64 blobs, and prior quoted history that waste context and widen injection surface.
 
-`forAI` is still a lossy view. If your application acts on the body (classifying, routing, replying), keep `content.text` as a fallback and use it when `processing.cleanFallback` is `true` ([AECS-1 §4.3](/aecs/specs/aecs-1/06-field-definitions/#43-content)).
+`forAI` is still a lossy view. If your application acts on the body (classifying, routing, replying), keep `content.text` as a fallback and use it when `processing.cleanFallback` is `true` ([AECS-1 §4.3](/aecs-1/specs/aecs-1/06-field-definitions/#43-content)).
 
 ### 11.3 Bound Output Size
 
@@ -1417,7 +1417,7 @@ await compose.reply(email, ai, {
 
 ### 11.6 Bound Attachment Processor Resource Usage
 
-Attachments are attacker-controlled input, and the processors in [§9.4](/aecs/guides/typescript-sdk/09-attachment-handling/#94-ai-powered-attachment-processors) (`pdfToText`, `ocr`,
+Attachments are attacker-controlled input, and the processors in [§9.4](/aecs-1/guides/typescript-sdk/09-attachment-handling/#94-ai-powered-attachment-processors) (`pdfToText`, `ocr`,
 `transcribe`) run real decompression and inference work over them — a malicious sender can
 attach a small file that's expensive to process (e.g. a PDF with thousands of pages, a
 zip/decompression bomb disguised with an image/PDF content type, or an oversized audio file)
@@ -1434,7 +1434,7 @@ onAttachment: async (att, ctx) => {
 
 The built-in processors (`pdfToText`, `ocr`, `transcribe`) do not themselves impose a page,
 duration, or decompressed-size limit — that bound is the caller's responsibility, the same
-way `forAIMaxChars` ([§11.3](/aecs/guides/typescript-sdk/11-security-best-practices/#113-bound-output-size)) bounds LLM context rather than the parser silently capping it.
+way `forAIMaxChars` ([§11.3](/aecs-1/guides/typescript-sdk/11-security-best-practices/#113-bound-output-size)) bounds LLM context rather than the parser silently capping it.
 
 ---
 
@@ -1449,9 +1449,9 @@ way `forAIMaxChars` ([§11.3](/aecs/guides/typescript-sdk/11-security-best-pract
 | `cleaner` | `fn` | built-in | Custom quote/signature stripper. Receives the full `text`, quotes included |
 | `wrapper` | `ForAIWrapper` | none | Delimiter wrapper applied by `email.forAI()`; never stored in `content.forAI` |
 | `onAttachment` | `fn` | none | Callback per attachment during parse |
-| `attachmentsInForAI` | `boolean` | `false` | Append `att.extractedText` when rendering with `email.forAI()`; never stored in `content.forAI`. Something must set `extractedText` first, such as your `onAttachment` handler (the built-in processors in [§9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue) are roadmap) |
+| `attachmentsInForAI` | `boolean` | `false` | Append `att.extractedText` when rendering with `email.forAI()`; never stored in `content.forAI`. Something must set `extractedText` first, such as your `onAttachment` handler (the built-in processors in [§9.3](/aecs-1/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs-1/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue) are roadmap) |
 | `attachmentsForAIOptions` | `AttachmentsForAIOptions` | defaults | Per-attachment and total limits, wrapping and content-type filter for `attachmentsInForAI` |
-| `threadIdResolver` | `fn` | AECS-1 [§5](/aecs/specs/aecs-1/07-threading/) | Custom `threadId` calculation |
+| `threadIdResolver` | `fn` | AECS-1 [§5](/aecs-1/specs/aecs-1/07-threading/) | Custom `threadId` calculation |
 | `specVersion` | `string` | `"1.2"` | Stamp in `processing.specVersion` |
 
 ### 12.2 `ThreadForAIOptions`
@@ -1685,8 +1685,8 @@ const subjects = await compose.suggestSubjects(short, composeAi, { count: 3 });
 ## 14. Extensibility
 
 > **Note:** the extension points below (`createTools`, custom processors, custom
-> providers) belong to roadmap modules ([§6](/aecs/guides/typescript-sdk/06-ai-provider-interface/)–[§9](/aecs/guides/typescript-sdk/09-attachment-handling/)). The implemented core's extension
-> points are `ParseOptions.cleaner`, `wrapper`, `onAttachment`, and `threadIdResolver` ([§12.1](/aecs/guides/typescript-sdk/12-configuration-reference/#121-parseoptions)).
+> providers) belong to roadmap modules ([§6](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/)–[§9](/aecs-1/guides/typescript-sdk/09-attachment-handling/)). The implemented core's extension
+> points are `ParseOptions.cleaner`, `wrapper`, `onAttachment`, and `threadIdResolver` ([§12.1](/aecs-1/guides/typescript-sdk/12-configuration-reference/#121-parseoptions)).
 
 ### 14.1 Custom AI Tools
 
@@ -1741,7 +1741,7 @@ const email = await parse(message) as AppEmail;
 email.x_ticket_id = myTools.extractTicketId(email)?.ticketId ?? null;
 ```
 
-Custom fields must use the `x_` prefix per AECS-1 [§9](/aecs/specs/aecs-1/11-extensibility/).
+Custom fields must use the `x_` prefix per AECS-1 [§9](/aecs-1/specs/aecs-1/11-extensibility/).
 
 ---
 
@@ -2000,7 +2000,7 @@ The reference `relayRouter()`/`UserRelay` is **fire-and-forget, at-most-once, no
   established — nothing published during the gap.
 - This is a deliberate simplicity tradeoff, not an oversight: `MailEvent`s are notifications
   that something changed, not the source of truth for that change. The source of truth is
-  D1 (`getThread`/`getMessage`/`listMessages`, [§3.8](/aecs/guides/typescript-sdk/03-core-api/#38-query-api)). Clients MUST reconcile on connect and
+  D1 (`getThread`/`getMessage`/`listMessages`, [§3.8](/aecs-1/guides/typescript-sdk/03-core-api/#38-query-api)). Clients MUST reconcile on connect and
   reconnect by querying D1 directly (e.g. `listMessages` since your last known message) —
   never rely on the event stream alone for correctness, only for low-latency "something
   changed, go refetch" signaling.
@@ -2085,9 +2085,9 @@ default; override with the `specVersion` parse option).
 
 | Version | Date | Notes |
 |---|---|---|
-| 0.6.0-draft | 2026-12-15 | No longer a specification (formerly "AECS-SDK-1"); describes the example implementation as it follows the AECS-1 1.2 draft. [§3.2](/aecs/guides/typescript-sdk/03-core-api/#32-normalizedemail) adds `rawFullEncoding`, `threadIdSource`, `producer`, `warnings` and `x_attachmentErrors`; `forAI` is derived only from `clean` and never wrapped, so wrappers and attachment text apply only when rendering with `email.forAI()`. `processing.specVersion` is `"1.2"`. |
-| 0.5.0-draft | 2026-10-05 | [§3.7](/aecs/guides/typescript-sdk/03-core-api/#37-storage--d1init--d1store) storage now follows [AECS-1 Appendix C](/aecs/guides/storage/): a small hot `aecs_messages` row (with `forai`) separate from `aecs_bodies`, side tables for participants, references and thread summaries, mailbox-scoped SHA-256 keys, `content.html` moved to R2, optional FTS5 search, and idempotent writes. The schema and statements are published as tested files in `examples/storage/`. [§3.8](/aecs/guides/typescript-sdk/03-core-api/#38-query-api) notes which tiers each query reads. |
-| 0.4.0-draft | 2026-10-05 | Added [§6.3](/aecs/guides/typescript-sdk/06-ai-provider-interface/#63-decision-models-typed-answers) Decision Models: the typed `DecisionProvider` interface, connectors for TypeSafe Jev and Cloudflare Clef (System One wire format), a text-LLM adapter used until the OpenAI Decisions API publishes a schema, and `decideEmail()`. Implemented in `@mvrx/aecs/decisions`. No normative AECS-1 text changed. |
-| 0.3.1-draft | 2026-10-05 | Synced to [AECS-1 v1.1.0](../specs/AECS-1-ai-email-consumption.md) (content preservation). [§4](/aecs/guides/typescript-sdk/04-content-levels/) now describes the default cleaner accurately: authored lines after quotes are kept, quoted context is bounded, dividers are not quote boundaries, signature removal is size-limited, and an empty result falls back to `text`. Removed the incorrect claim that content is retained "when confidence is low". `processing.specVersion` is `"1.1"`; adds `processing.cleanFallback`. A custom `cleaner` now receives the full `text` instead of quote-stripped text. |
-| 0.3.0-draft | 2026-07-03 | Synced to [AECS-1 v1.0.0 (Final, 2026-07-03)](../specs/AECS-1-ai-email-consumption.md). Added the Implementation Status note (near the top of this document) and `Status: Roadmap` banners on every section that specifies a module not yet implemented in `@mvrx/aecs`, roadmap annotations on the [§2.2](/aecs/guides/typescript-sdk/02-installation-setup/#22-cloudflare-workers--full-setup) setup bindings and [§13](/aecs/guides/typescript-sdk/13-examples/)–[§14](/aecs/guides/typescript-sdk/14-extensibility/) examples/extensibility, plus a [§11](/aecs/guides/typescript-sdk/11-security-best-practices/) cross-reference to AECS-1 [§7](/aecs/specs/aecs-1/09-security-considerations/)'s security guidance. No normative algorithm text changed. |
+| 0.6.0-draft | 2026-12-15 | No longer a specification (formerly "AECS-SDK-1"); describes the example implementation as it follows the AECS-1 1.2 draft. [§3.2](/aecs-1/guides/typescript-sdk/03-core-api/#32-normalizedemail) adds `rawFullEncoding`, `threadIdSource`, `producer`, `warnings` and `x_attachmentErrors`; `forAI` is derived only from `clean` and never wrapped, so wrappers and attachment text apply only when rendering with `email.forAI()`. `processing.specVersion` is `"1.2"`. |
+| 0.5.0-draft | 2026-10-05 | [§3.7](/aecs-1/guides/typescript-sdk/03-core-api/#37-storage--d1init--d1store) storage now follows [AECS-1 Appendix C](/aecs-1/guides/storage/): a small hot `aecs_messages` row (with `forai`) separate from `aecs_bodies`, side tables for participants, references and thread summaries, mailbox-scoped SHA-256 keys, `content.html` moved to R2, optional FTS5 search, and idempotent writes. The schema and statements are published as tested files in `examples/storage/`. [§3.8](/aecs-1/guides/typescript-sdk/03-core-api/#38-query-api) notes which tiers each query reads. |
+| 0.4.0-draft | 2026-10-05 | Added [§6.3](/aecs-1/guides/typescript-sdk/06-ai-provider-interface/#63-decision-models-typed-answers) Decision Models: the typed `DecisionProvider` interface, connectors for TypeSafe Jev and Cloudflare Clef (System One wire format), a text-LLM adapter used until the OpenAI Decisions API publishes a schema, and `decideEmail()`. Implemented in `@mvrx/aecs/decisions`. No normative AECS-1 text changed. |
+| 0.3.1-draft | 2026-10-05 | Synced to [AECS-1 v1.1.0](../specs/AECS-1-ai-email-consumption.md) (content preservation). [§4](/aecs-1/guides/typescript-sdk/04-content-levels/) now describes the default cleaner accurately: authored lines after quotes are kept, quoted context is bounded, dividers are not quote boundaries, signature removal is size-limited, and an empty result falls back to `text`. Removed the incorrect claim that content is retained "when confidence is low". `processing.specVersion` is `"1.1"`; adds `processing.cleanFallback`. A custom `cleaner` now receives the full `text` instead of quote-stripped text. |
+| 0.3.0-draft | 2026-07-03 | Synced to [AECS-1 v1.0.0 (Final, 2026-07-03)](../specs/AECS-1-ai-email-consumption.md). Added the Implementation Status note (near the top of this document) and `Status: Roadmap` banners on every section that specifies a module not yet implemented in `@mvrx/aecs`, roadmap annotations on the [§2.2](/aecs-1/guides/typescript-sdk/02-installation-setup/#22-cloudflare-workers--full-setup) setup bindings and [§13](/aecs-1/guides/typescript-sdk/13-examples/)–[§14](/aecs-1/guides/typescript-sdk/14-extensibility/) examples/extensibility, plus a [§11](/aecs-1/guides/typescript-sdk/11-security-best-practices/) cross-reference to AECS-1 [§7](/aecs-1/specs/aecs-1/09-security-considerations/)'s security guidance. No normative algorithm text changed. |
 | 0.2.0-draft | 2026-06-29 | Prior draft, written before AECS-1 was finalized. |

@@ -19,8 +19,8 @@ import path from "node:path";
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
 const docsRoot = path.join(repoRoot, "docs", "src", "content", "docs");
-const SITE_BASE = "/aecs";
-const GITHUB_BLOB = "https://github.com/mvrxapp/aecs/blob/main";
+const SITE_BASE = "/aecs-1";
+const GITHUB_BLOB = "https://github.com/owenob1/aecs-1/blob/main";
 
 const DOCUMENTS = [
   { source: "specs/AECS-1-ai-email-consumption.md", dest: "specs/aecs-1", split: true },

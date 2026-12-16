@@ -1,6 +1,6 @@
 # AECS docs site
 
-The Starlight (Astro) site for [mvrxapp.github.io/aecs](https://mvrxapp.github.io/aecs/).
+The Starlight (Astro) site for [owenob1.github.io/aecs-1](https://owenob1.github.io/aecs-1/).
 Deployed by `.github/workflows/deploy-docs.yml` on every push to `main`.
 
 The pages under `src/content/docs/specs/` and `src/content/docs/guides/` are generated
