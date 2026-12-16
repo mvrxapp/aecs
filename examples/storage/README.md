@@ -3,7 +3,7 @@
 Schemas and code for storing AECS `NormalizedEmail` objects, following the
 [storage and indexing guide](../../guides/storage.md). These are examples, not part of the
 specification: AECS-1 says nothing about storage, and conformance does not depend on any
-of this. The docs site has a page for each: <https://mvrxapp.github.io/aecs/storage/>.
+of this. The docs site has a page for each: <https://owenob1.github.io/aecs-1/storage/>.
 
 | File | What it is | Tested here |
 |---|---|---|

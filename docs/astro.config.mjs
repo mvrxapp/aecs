@@ -2,10 +2,10 @@ import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 
 export default defineConfig({
-  site: "https://mvrxapp.github.io",
-  base: "/aecs",
+  site: "https://owenob1.github.io",
+  base: "/aecs-1",
   redirects: {
-    "/specs/aecs-sdk-1/00-overview": "/aecs/guides/typescript-sdk/00-overview/",
+    "/specs/aecs-sdk-1/00-overview": "/aecs-1/guides/typescript-sdk/00-overview/",
   },
   integrations: [
     starlight({
@@ -18,10 +18,10 @@ export default defineConfig({
         replacesTitle: false,
       },
       social: [
-        { icon: "github", label: "GitHub", href: "https://github.com/mvrxapp/aecs" },
+        { icon: "github", label: "GitHub", href: "https://github.com/owenob1/aecs-1" },
       ],
       editLink: {
-        baseUrl: "https://github.com/mvrxapp/aecs/edit/main/docs/",
+        baseUrl: "https://github.com/owenob1/aecs-1/edit/main/docs/",
       },
       sidebar: [
         {

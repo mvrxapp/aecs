@@ -64,7 +64,7 @@ JSON Schema. A machine-readable index of this repository is in [`llms.txt`](./ll
 | Rust example | [`examples/rust/`](./examples/rust/) | `cargo test --manifest-path examples/rust/Cargo.toml` |
 | Storage examples | [`examples/storage/`](./examples/storage/) | SQL, MongoDB and DynamoDB layouts; the SQLite files run in the TypeScript tests |
 | Guides | [`guides/`](./guides/) | Non-normative: storage and indexing, TypeScript SDK and Cloudflare |
-| Docs site | [`docs/`](./docs/) | Starlight site, published at <https://mvrxapp.github.io/aecs/> |
+| Docs site | [`docs/`](./docs/) | Starlight site, published at <https://owenob1.github.io/aecs-1/> |
 
 All three language examples pass every fixture. Run each check from the repository root.
 
@@ -160,7 +160,7 @@ To add a language, see [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
 ## Documentation
 
-- [Docs site](https://mvrxapp.github.io/aecs/): the specification, guides and storage
+- [Docs site](https://owenob1.github.io/aecs-1/): the specification, guides and storage
   pages, built from [`specs/`](./specs/) and [`guides/`](./guides/) by
   [`scripts/sync-docs-pages.mjs`](./scripts/sync-docs-pages.mjs).
 - [Storage and indexing guide](./guides/storage.md): how to store `NormalizedEmail` so

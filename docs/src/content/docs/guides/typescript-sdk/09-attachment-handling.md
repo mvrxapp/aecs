@@ -46,7 +46,7 @@ const email = await parse(message, {
 
 ### 9.3 Built-in CF Processor — Store to R2
 
-> **Status: Roadmap.** This section specifies a planned module; it is not yet implemented in `@mvrx/aecs`. (Sections [9.1](/aecs/guides/typescript-sdk/09-attachment-handling/#91-lazy-content-loading)–[9.2](/aecs/guides/typescript-sdk/09-attachment-handling/#92-attachmenthandler) above — lazy `content()` loading and the `onAttachment` callback — are implemented today; [9.3](/aecs/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue) below describe the planned attachment-processor pipeline.)
+> **Status: Roadmap.** This section specifies a planned module; it is not yet implemented in `@mvrx/aecs`. (Sections [9.1](/aecs-1/guides/typescript-sdk/09-attachment-handling/#91-lazy-content-loading)–[9.2](/aecs-1/guides/typescript-sdk/09-attachment-handling/#92-attachmenthandler) above — lazy `content()` loading and the `onAttachment` callback — are implemented today; [9.3](/aecs-1/guides/typescript-sdk/09-attachment-handling/#93-built-in-cf-processor--store-to-r2)–[9.8](/aecs-1/guides/typescript-sdk/09-attachment-handling/#98-async-extraction-large-files-via-queue) below describe the planned attachment-processor pipeline.)
 
 ```typescript
 import { processors } from "@mvrx/aecs/attachments";

@@ -22,7 +22,7 @@ AECS-1 defines one object for all of them. A **consumer profile** declares how o
 
 ## 2. Profile Entry
 
-Each entry in [`profiles/registry.json`](https://github.com/mvrxapp/aecs/blob/main/specs/profiles/registry.json) has:
+Each entry in [`profiles/registry.json`](https://github.com/owenob1/aecs-1/blob/main/specs/profiles/registry.json) has:
 
 | Field | Meaning |
 |---|---|

@@ -3,7 +3,7 @@ title: "3. NormalizedEmail Schema"
 ---
 
 
-Overview. Every property except `messageId` and `threadId` is optional. Types and nullability are defined in [§4](/aecs/specs/aecs-1/06-field-definitions/) and in `specs/schema/normalized-email.schema.json`.
+Overview. Every property except `messageId` and `threadId` is optional. Types and nullability are defined in [§4](/aecs-1/specs/aecs-1/06-field-definitions/) and in `specs/schema/normalized-email.schema.json`.
 
 ```json
 {

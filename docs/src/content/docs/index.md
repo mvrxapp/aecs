@@ -19,17 +19,17 @@ the repository are examples, each checked against the same language-neutral fixt
 
 ## Specification
 
-- [**AECS-1**](/aecs/specs/aecs-1/00-overview/) (1.2.0 draft; 1.1.1 is the current stable release): the normative document
-- [**AECS-ANN-1**](/aecs/specs/aecs-ann-1/) (draft outline): companion format for model outputs about a message
-- [**AECS-PROFILES-1**](/aecs/specs/aecs-profiles-1/) (draft outline): companion registry of consumer profiles
+- [**AECS-1**](/aecs-1/specs/aecs-1/00-overview/) (1.2.0 draft; 1.1.1 is the current stable release): the normative document
+- [**AECS-ANN-1**](/aecs-1/specs/aecs-ann-1/) (draft outline): companion format for model outputs about a message
+- [**AECS-PROFILES-1**](/aecs-1/specs/aecs-profiles-1/) (draft outline): companion registry of consumer profiles
 
 ## Check an implementation
 
-- [JSON Schema](/aecs/reference/schema/): the machine-checkable `NormalizedEmail` shape
-- [Conformance suite](/aecs/reference/conformance/): fixtures, a driver contract any language can implement, and a runner
+- [JSON Schema](/aecs-1/reference/schema/): the machine-checkable `NormalizedEmail` shape
+- [Conformance suite](/aecs-1/reference/conformance/): fixtures, a driver contract any language can implement, and a runner
 
 ```bash
-git clone https://github.com/mvrxapp/aecs.git
+git clone https://github.com/owenob1/aecs-1.git
 cd aecs
 node conformance/run.mjs -- <command that starts your driver>
 ```
@@ -38,18 +38,18 @@ node conformance/run.mjs -- <command that starts your driver>
 
 | Language | Directory | Check, from the repository root |
 |---|---|---|
-| TypeScript | [`examples/typescript/`](https://github.com/mvrxapp/aecs/tree/main/examples/typescript) | `pnpm install --frozen-lockfile && pnpm build && pnpm test` |
-| Python | [`examples/python/`](https://github.com/mvrxapp/aecs/tree/main/examples/python) | `python3 -m unittest discover -s examples/python/tests -v` |
-| Rust | [`examples/rust/`](https://github.com/mvrxapp/aecs/tree/main/examples/rust) | `cargo test --manifest-path examples/rust/Cargo.toml` |
+| TypeScript | [`examples/typescript/`](https://github.com/owenob1/aecs-1/tree/main/examples/typescript) | `pnpm install --frozen-lockfile && pnpm build && pnpm test` |
+| Python | [`examples/python/`](https://github.com/owenob1/aecs-1/tree/main/examples/python) | `python3 -m unittest discover -s examples/python/tests -v` |
+| Rust | [`examples/rust/`](https://github.com/owenob1/aecs-1/tree/main/examples/rust) | `cargo test --manifest-path examples/rust/Cargo.toml` |
 
 ## Guides (non-normative)
 
-- [TypeScript SDK and Cloudflare](/aecs/guides/typescript-sdk/00-overview/): the TypeScript example and how to run it on Cloudflare
-- [Storage and indexing](/aecs/guides/storage/): how to store `NormalizedEmail` for small payloads and indexed reads
-- [Storing AECS email](/aecs/storage/): tables, keys and indexes for Cloudflare, SQLite, PostgreSQL, MySQL, MongoDB and DynamoDB
+- [TypeScript SDK and Cloudflare](/aecs-1/guides/typescript-sdk/00-overview/): the TypeScript example and how to run it on Cloudflare
+- [Storage and indexing](/aecs-1/guides/storage/): how to store `NormalizedEmail` for small payloads and indexed reads
+- [Storing AECS email](/aecs-1/storage/): tables, keys and indexes for Cloudflare, SQLite, PostgreSQL, MySQL, MongoDB and DynamoDB
 
 ## For AI agents
 
-Start with [`AGENTS.md`](https://github.com/mvrxapp/aecs/blob/main/AGENTS.md) and
-[`llms.txt`](https://github.com/mvrxapp/aecs/blob/main/llms.txt) in the repository. They
+Start with [`AGENTS.md`](https://github.com/owenob1/aecs-1/blob/main/AGENTS.md) and
+[`llms.txt`](https://github.com/owenob1/aecs-1/blob/main/llms.txt) in the repository. They
 list the files to read in order and the commands that verify an implementation.

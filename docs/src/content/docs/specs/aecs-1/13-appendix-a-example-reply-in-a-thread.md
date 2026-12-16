@@ -54,6 +54,6 @@ A reply after thread reconciliation (`thread.position` is `1`; an isolated parse
 }
 ```
 
-`text` keeps the quoted history with LF line endings. `clean` and `forAI` keep only Bob's reply, because the quoted lines follow the last authored line ([§4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation) rule 2).
+`text` keeps the quoted history with LF line endings. `clean` and `forAI` keep only Bob's reply, because the quoted lines follow the last authored line ([§4.3.1](/aecs-1/specs/aecs-1/06-field-definitions/#431-content-preservation) rule 2).
 
 ---

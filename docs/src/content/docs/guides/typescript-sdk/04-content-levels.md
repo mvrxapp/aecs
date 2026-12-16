@@ -14,10 +14,10 @@ rawFull  →  raw  →  text  →  clean  →  forAI
 | `raw` | Latest body only: headers removed, quoted history present, transfer encoding decoded. Deprecated in AECS-1 1.2. |
 | `html` | HTML part of latest content. `null` for plain-text messages. |
 | `text` | Plain text of latest content. Derived from `html` if no plain-text part. |
-| `clean` | `text` with quoted reply history and email signatures removed. Authored lines are never removed ([AECS-1 §4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation)). |
+| `clean` | `text` with quoted reply history and email signatures removed. Authored lines are never removed ([AECS-1 §4.3.1](/aecs-1/specs/aecs-1/06-field-definitions/#431-content-preservation)). |
 | `forAI` | Derived only from `clean`: whitespace normalised, invisible characters removed, bounded to `forAIMaxChars` code points. A cut keeps the start and the end and sets `processing.forAITruncated`. Never carries a wrapper or attachment text; `email.forAI()` adds those when rendering. |
 
-The default cleaner follows the content-preservation rules in [AECS-1 §4.3.1](/aecs/specs/aecs-1/06-field-definitions/#431-content-preservation):
+The default cleaner follows the content-preservation rules in [AECS-1 §4.3.1](/aecs-1/specs/aecs-1/06-field-definitions/#431-content-preservation):
 
 - **Quoted lines** (`>` prefix) and **attribution lines** (`On [date] … wrote:`, including a version wrapped onto two lines) are removed only after the sender's last authored line. Bottom-posted and inline answers are kept.
 - **Context:** up to 3 quoted lines directly above each authored line are kept, so "No." keeps its question. Longer quotes are cut down, with a `> [N quoted lines omitted]` marker.

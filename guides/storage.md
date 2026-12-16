@@ -6,7 +6,7 @@ Conformance ([§10](../specs/AECS-1-ai-email-consumption.md#10-conformance)) doe
 store `NormalizedEmail` objects so that the common reads — a thread for an LLM, an inbox page,
 mail with one person — touch only small, indexed rows. It applies to any database. Worked
 schemas for SQLite / Cloudflare D1, PostgreSQL, MySQL, MongoDB and DynamoDB are in the
-repository's [`examples/storage/`](https://github.com/mvrxapp/aecs/tree/main/examples/storage) directory.
+repository's [`examples/storage/`](https://github.com/owenob1/aecs-1/tree/main/examples/storage) directory.
 
 ## 1. Split by Access Pattern
 

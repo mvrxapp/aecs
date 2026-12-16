@@ -155,7 +155,7 @@ wrap these steps.
 :::
 
 Writes R2 first, then all rows in one atomic, idempotent `DB.batch()`, then the optional
-vector in `waitUntil`. The SQL comes from [`sqlite-queries.sql`](https://github.com/mvrxapp/aecs/blob/main/examples/storage/sqlite-queries.sql),
+vector in `waitUntil`. The SQL comes from [`sqlite-queries.sql`](https://github.com/owenob1/aecs-1/blob/main/examples/storage/sqlite-queries.sql),
 bundled as text.
 
 ```ts
@@ -255,7 +255,7 @@ export default {
 
 ## 4. Reading
 
-All of these are in [`sqlite-queries.sql`](https://github.com/mvrxapp/aecs/blob/main/examples/storage/sqlite-queries.sql) and run against D1 with
+All of these are in [`sqlite-queries.sql`](https://github.com/owenob1/aecs-1/blob/main/examples/storage/sqlite-queries.sql) and run against D1 with
 `env.DB.prepare(sql).bind(...).all()`:
 
 | Query | Use |
