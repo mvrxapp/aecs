@@ -2487,7 +2487,8 @@ mod tests {
     }
 
     /// Many distinct elements inside a hidden paragraph, then many paragraph-closing
-    /// tags, stay linear.
+    /// tags, stay linear. About 2 seconds in a debug build on one core; the 20 second
+    /// budget leaves room for a shared CI runner and still fails a quadratic walk.
     #[test]
     fn hidden_paragraph_bookkeeping_stays_linear() {
         let started = std::time::Instant::now();
@@ -2496,7 +2497,7 @@ mod tests {
         assert_eq!(t(&html), "");
         let html = format!("<p hidden>{names}{}", "<div>x".repeat(100_000));
         assert_eq!(t(&html).len(), 2 * 100_000 - 1);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     /// §4.3.3: script content is dropped; `<script/>` still opens a script element.
